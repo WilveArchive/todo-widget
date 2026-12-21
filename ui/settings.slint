@@ -1,0 +1,188 @@
+// Settings panel (accordion rows) + small header icon button.
+import { Theme, Ease } from "theme.slint";
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;        // SVG path commands in a 16x16 box
+    in property <bool> on;
+    callback clicked();
+    width: 28px; height: 28px; border-radius: 9px;
+    background: on ? Theme.accent : ta.has-hover ? Theme.chip : transparent;
+    animate background { duration: 150ms; }
+    Path {
+        x: 6px; y: 6px; width: 16px; height: 16px;
+        commands: root.icon; viewbox-width: 16; viewbox-height: 16;
+        stroke: on ? #111 : ta.has-hover ? Theme.fg : Theme.muted; stroke-width: 1.5px; fill: transparent;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Segmented inherits Rectangle {
+    in property <[string]> items;
+    in property <int> selected;
+    callback picked(int);
+    height: 28px; border-radius: 8px; background: Theme.segbg;
+    pill := Rectangle {
+        y: 2px; height: parent.height - 4px;
+        width: (parent.width - 4px) / items.length;
+        x: 2px + self.width * selected;
+        animate x { duration: 320ms; easing: Ease.out; }
+        border-radius: 6px; background: Theme.chip2;
+    }
+    for it[i] in items: Rectangle {
+        x: 2px + pill.width * i; y: 2px; width: pill.width; height: parent.height - 4px;
+        Text {
+            text: it; font-size: 11.5px; horizontal-alignment: center; vertical-alignment: center;
+            color: i == selected ? Theme.fg : Theme.muted; font-weight: i == selected ? 600 : 400;
+            animate color { duration: 200ms; }
+        }
+        TouchArea { clicked => { root.picked(i); } }
+    }
+}
+
+component Chevron inherits Rectangle {
+    in property <bool> open;
+    width: 12px; height: 12px;
+    Path { commands: "M 6 4 L 10 8 L 6 12"; viewbox-width: 16; viewbox-height: 16; stroke: Theme.muted; stroke-width: 1.7px; fill: transparent; opacity: open ? 0 : 1; animate opacity { duration: 200ms; } }
+    Path { commands: "M 4 6 L 8 10 L 12 6"; viewbox-width: 16; viewbox-height: 16; stroke: Theme.muted; stroke-width: 1.7px; fill: transparent; opacity: open ? 1 : 0; animate opacity { duration: 200ms; } }
+}
+
+// on/off switch: accent track + dark knob when on (same dark-on-accent as the check mark)
+component Switch inherits Rectangle {
+    in property <bool> on;
+    width: 28px; height: 16px; border-radius: 8px;
+    background: on ? Theme.accent : Theme.segbg;
+    border-width: 1px; border-color: on ? Theme.accent : Theme.line;
+    animate background, border-color { duration: 180ms; }
+    Rectangle {
+        width: 10px; height: 10px; border-radius: 5px; y: 3px;
+        x: on ? parent.width - self.width - 3px : 3px;
+        animate x { duration: 220ms; easing: Ease.out; }
+        background: on ? #111111 : Theme.muted;
+        animate background { duration: 180ms; }
+    }
+}
+
+component RowHead inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> dot;
+    in property <bool> open;
+    callback clicked();
+    height: 30px; border-radius: 8px;
+    background: ta.has-hover ? Theme.chip : transparent;
+    animate background { duration: 150ms; }
+    Text { x: 8px; height: parent.height; text: label; font-size: 12px; color: ta.has-hover ? Theme.fg : Theme.muted; vertical-alignment: center; }
+    Text { x: parent.width - self.width - 26px; height: parent.height; text: value; font-size: 11.5px; font-weight: 600; color: Theme.fg; vertical-alignment: center; visible: !dot; }
+    Rectangle { visible: dot; x: parent.width - 34px; y: 11px; width: 8px; height: 8px; border-radius: 4px; background: Theme.accent; }
+    Chevron { x: parent.width - 20px; y: 9px; open: root.open; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component SettingsPanel inherits Rectangle {
+    in property <int> style;
+    in property <int> font;
+    in property <int> accent;
+    in property <[color]> accents;
+    callback style-picked(int);
+    callback font-picked(int);
+    callback accent-picked(int);
+    in property <bool> autostart;
+    callback autostart-toggled(bool);
+    in property <string> export-status;   // "" | "Tersimpan" | "Gagal menyimpan" (shown ~2 s)
+    in property <bool> export-failed;
+    callback export-clicked();
+
+    property <int> open-row: -1;
+    property <length> rh: 30px;
+    property <length> bh: 36px;
+    out property <length> full-height: 6px + 5 * rh + (open-row >= 0 ? bh : 0px) + 7px;
+    clip: true;
+
+    property <[string]> styles: ["Frosted", "Matte", "Classic"];
+    property <[string]> fonts: ["S", "M", "L", "XL"];
+
+    function toggle(k: int) { open-row = open-row == k ? -1 : k; }
+    function row-y(k: int) -> length { 6px + k * rh + (open-row >= 0 && open-row < k ? bh : 0px) }
+
+    // Style
+    RowHead {
+        x: 8px; width: parent.width - 16px; y: row-y(0);
+        label: "Style"; value: styles[style]; open: open-row == 0;
+        clicked => { toggle(0); }
+    }
+    Segmented {
+        x: 38px; width: parent.width - 54px; y: row-y(0) + rh + 2px;
+        items: styles; selected: style;
+        opacity: open-row == 0 ? 1 : 0; animate opacity { duration: 200ms; }
+        visible: self.opacity > 0.01;
+        picked(i) => { root.style-picked(i); }
+    }
+    // Font size
+    RowHead {
+        x: 8px; width: parent.width - 16px; y: row-y(1);
+        animate y { duration: 300ms; easing: Ease.out; }
+        label: "Font size"; value: fonts[font]; open: open-row == 1;
+        clicked => { toggle(1); }
+    }
+    Segmented {
+        x: 38px; width: parent.width - 54px; y: row-y(1) + rh + 2px;
+        items: fonts; selected: font;
+        opacity: open-row == 1 ? 1 : 0; animate opacity { duration: 200ms; }
+        visible: self.opacity > 0.01;
+        picked(i) => { root.font-picked(i); }
+    }
+    // Color
+    RowHead {
+        x: 8px; width: parent.width - 16px; y: row-y(2);
+        animate y { duration: 300ms; easing: Ease.out; }
+        label: "Color"; dot: true; open: open-row == 2;
+        clicked => { toggle(2); }
+    }
+    Rectangle {
+        x: 38px; y: row-y(2) + rh + 6px; height: 24px; width: parent.width - 54px;
+        opacity: open-row == 2 ? 1 : 0; animate opacity { duration: 200ms; }
+        visible: self.opacity > 0.01;
+        for c[i] in accents: Rectangle {
+            x: 4px + i * 24px; y: 4px; width: 16px; height: 16px; border-radius: 8px; background: c;
+            Rectangle {
+                x: -4px; y: -4px; width: 24px; height: 24px; border-radius: 12px;
+                border-width: 1.5px; border-color: Theme.fg;
+                opacity: i == accent ? 0.8 : 0; animate opacity { duration: 200ms; }
+            }
+            TouchArea { clicked => { root.accent-picked(i); } }
+        }
+    }
+    // Autostart (switch row; the tray menu shows the same setting)
+    Rectangle {
+        x: 8px; width: parent.width - 16px; y: row-y(3); height: rh;
+        animate y { duration: 300ms; easing: Ease.out; }
+        border-radius: 8px;
+        background: ata.has-hover ? Theme.chip : transparent;
+        animate background { duration: 150ms; }
+        Text { x: 8px; height: parent.height; text: "Jalankan saat Windows mulai"; font-size: 12px; color: ata.has-hover ? Theme.fg : Theme.muted; vertical-alignment: center; }
+        Switch { x: parent.width - self.width - 6px; y: (parent.height - self.height) / 2; on: root.autostart; }
+        ata := TouchArea { mouse-cursor: pointer; clicked => { root.autostart-toggled(!root.autostart); } }
+    }
+    // Export (action row: opens a save dialog)
+    Rectangle {
+        x: 8px; width: parent.width - 16px; y: row-y(4); height: rh;
+        animate y { duration: 300ms; easing: Ease.out; }
+        border-radius: 8px;
+        background: eta.has-hover ? Theme.chip : transparent;
+        animate background { duration: 150ms; }
+        Text { x: 8px; height: parent.height; text: "Export ke Markdown"; font-size: 12px; color: eta.has-hover ? Theme.fg : Theme.muted; vertical-alignment: center; }
+        Text {
+            x: parent.width - self.width - 26px; height: parent.height;
+            text: root.export-status; font-size: 11.5px; font-weight: 600; vertical-alignment: center;
+            color: root.export-failed ? #ff453a : Theme.fg;
+        }
+        // download-ish arrow
+        Path {
+            x: parent.width - 21px; y: 8px; width: 14px; height: 14px;
+            commands: "M 8 2.5 L 8 10 M 4.8 7 L 8 10.2 L 11.2 7 M 3 13 L 13 13"; viewbox-width: 16; viewbox-height: 16;
+            stroke: Theme.muted; stroke-width: 1.5px; fill: transparent;
+        }
+        eta := TouchArea { mouse-cursor: pointer; clicked => { root.export-clicked(); } }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; x: 14px; width: parent.width - 28px; background: Theme.line; }
+}

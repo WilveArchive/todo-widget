@@ -1,0 +1,7 @@
+# build output (kept locally, never committed)
+target/
+*.log
+
+# development material: mockups, icon sources, plans, work notes
+_dev/
+.superpowers/

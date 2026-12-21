@@ -1,0 +1,59 @@
+// Shared row data + theme tokens.
+
+export struct RowData {
+    kind: int,      // 0 header, 1 task, 2 "done" label, 3 add row, 4 note, 5 "+ Section baru"
+    id: int,        // section id or task id (by kind)
+    text: string,
+    done: bool,
+    open: bool,
+    count: int,
+    y: length,
+    h: length,      // row height, computed in Rust (single source of truth)
+    shown: bool,
+    leaving: bool,  // being deleted: slides right while it fades
+    instant: bool,  // place without animating (rows that just appeared)
+    sec: int,       // index of the section this row belongs to
+    notes: bool,    // header of a notes section (icon instead of a count)
+}
+
+export global Theme {
+    // 0 Frosted, 1 Matte, 2 Classic
+    in-out property <int> style: 0;
+    in-out property <color> accent: #FFD60A;
+    in-out property <length> fs: 13px;
+    out property <color> fg: style == 2 ? #1c1c1f : style == 1 ? #ececf0 : #f5f8fc;
+    out property <color> muted: style == 2 ? #6c6c74 : style == 1 ? #8a8a93 : #ffffffa0;
+    out property <color> chip: style == 2 ? #dadadf : style == 1 ? #2b2b31 : #ffffff24;
+    out property <color> chip2: style == 2 ? #f7f7f9 : style == 1 ? #3a3a42 : #ffffff3d;
+    out property <color> line: style == 2 ? #d5d5db : style == 1 ? #2c2c32 : #ffffff29;
+    out property <color> segbg: style == 2 ? #dcdce1 : style == 1 ? #151518 : #00000024;
+    // Classic is a soft light grey (not white) so text, not the panel, carries the eye
+    out property <color> panel: style == 2 ? #e8e8ec : style == 1 ? #1e1e22 : #5a6e8c1a;
+    // accent used as TEXT: on the light Classic panel it is darkened to 40% so every
+    // accent stays >= 5:1 contrast; fills (dot, radio, check) keep the pure accent
+    out property <color> ink: style == 2 ? accent.mix(#000000, 0.4) : accent;
+    out property <brush> rim: style == 2
+        ? @linear-gradient(155deg, #ffffff 0%, #96a0b459 30%, #96a0b459 70%, #7882968c 100%)
+        : style == 1
+        ? @linear-gradient(155deg, #ffffff73 0%, #ffffff0f 30%, #ffffff0f 70%, #ffffff38 100%)
+        : @linear-gradient(155deg, #ffffffd9 0%, #ffffff1f 30%, #ffffff1f 70%, #ffffff80 100%);
+    // full-text bubble over a cut-off task: solid (readable over any wallpaper), no accent
+    out property <color> tip: style == 2 ? #ffffff : style == 1 ? #3a3a42 : #1d2230;
+    out property <color> tip-fg: style == 2 ? #1c1c1f : style == 1 ? #ececf0 : #f5f8fc;
+    out property <color> tip-line: style == 2 ? #d5d5db : style == 1 ? #ffffff24 : #ffffff2e;
+    out property <color> tip-shadow: style == 2 ? #00000026 : #00000088;
+    out property <brush> ghost: style == 2
+        ? @linear-gradient(180deg, #ffffff 0%, #f3f3f6 100%)
+        : style == 1
+        ? @linear-gradient(180deg, #3d3d45f2 0%, #34343bf2 100%)
+        : @linear-gradient(180deg, #91a6c4c8 0%, #7389aac8 100%);
+    out property <brush> ghost-rim: style == 2
+        ? @linear-gradient(180deg, #ffffff 0%, #c8cad299 100%)
+        : @linear-gradient(180deg, #ffffff99 0%, #ffffff26 45%, #ffffff0d 100%);
+}
+
+// Motion curves (kept out of Theme: easing can't be part of the public Rust API)
+export global Ease {
+    out property <easing> out: cubic-bezier(0.23, 1, 0.32, 1);
+    out property <easing> io: cubic-bezier(0.65, 0, 0.35, 1);
+}

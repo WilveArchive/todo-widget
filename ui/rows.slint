@@ -1,0 +1,381 @@
+﻿// List row components.
+import { RowData, Theme, Ease } from "theme.slint";
+
+export component GripDots inherits Rectangle {
+    width: 12px; height: 16px;
+    for p in [{x: 3px, y: 3px}, {x: 7px, y: 3px}, {x: 3px, y: 7px}, {x: 7px, y: 7px}, {x: 3px, y: 11px}, {x: 7px, y: 11px}]: Rectangle {
+        x: p.x; y: p.y; width: 2.4px; height: 2.4px; border-radius: 1.2px; background: Theme.muted;
+    }
+}
+
+component CheckMark inherits Path {
+    commands: "M 3.8 8.3 L 6.4 10.9 L 12.2 5.1";
+    viewbox-width: 16; viewbox-height: 16;
+    stroke: #111; stroke-width: 2px; fill: transparent;
+}
+
+export component Radio inherits Rectangle {
+    in property <bool> on;
+    width: 16px; height: 16px; border-radius: 8px; border-width: 1.5px;
+    border-color: on ? Theme.accent : Theme.muted;
+    background: on ? Theme.accent : transparent;
+    animate background, border-color { duration: 200ms; easing: Ease.out; }
+    CheckMark {
+        width: on ? parent.width : parent.width * 0.6;
+        height: self.width;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        opacity: on ? 1 : 0;
+        animate opacity { duration: 180ms; }
+        animate width { duration: 250ms; easing: Ease.out; }
+    }
+}
+
+export component TaskRow inherits Rectangle {
+    in property <RowData> d;
+    in property <bool> placeholder;
+    in property <bool> editing;
+    callback toggled();
+    callback renamed(string);
+    callback deleted();
+    callback grip-down(length);
+    callback grip-move(length);
+    callback grip-up();
+    callback tip(bool);              // pointer over a cut-off text: show / hide the full-text bubble
+    callback edit-height(length);    // height the wrapping editor wants (0 = not editing)
+
+    // one row's height: the row grows only while its editor wraps; everything stays on the first line
+    property <length> base-h: min(root.height, round(Theme.fs * 2.3 / 1px) * 1px);
+
+    border-radius: 8px;
+    background: (ta.has-hover || gta.has-hover) && !placeholder ? Theme.chip : transparent;
+    animate background { duration: 150ms; }
+    opacity: placeholder ? 0 : d.done ? 0.42 : 1;
+    animate opacity { duration: 250ms; }
+
+    ta := TouchArea { clicked => { root.toggled(); } }
+
+    grip := Rectangle {
+        x: 14px; width: 12px; height: 16px; y: (root.base-h - self.height) / 2;
+        opacity: (ta.has-hover || gta.has-hover) && !d.done ? 0.85 : 0;
+        animate opacity { duration: 150ms; }
+        GripDots { }
+        gta := TouchArea {
+            enabled: !d.done;
+            mouse-cursor: grab;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.grip-down(grip.y + self.mouse-y);
+                }
+                if (e.kind == PointerEventKind.up) {
+                    root.grip-up();
+                }
+            }
+            moved => { root.grip-move(grip.y + self.mouse-y); } // row-relative; parent adds row y
+        }
+    }
+
+    Radio { x: 32px; y: (root.base-h - self.height) / 2; on: d.done; }
+
+    property <bool> inline-edit: editing && !d.done;
+    property <bool> ed-focus;   // the inline editor has focus: it shows the whole text, wrapped
+    changed inline-edit => { if (!self.inline-edit) { root.ed-focus = false; root.edit-height(0px); } }
+    txt := Text {
+        x: 58px;
+        width: min(self.preferred-width, root.width - (editing ? 92px : 66px));
+        height: root.base-h;
+        text: d.text; color: Theme.fg; font-size: Theme.fs;
+        vertical-alignment: center; overflow: elide;
+        opacity: inline-edit && root.ed-focus ? 0 : 1;
+    }
+    // text cut off with "…": hovering it shows the full text in a bubble (drawn by the window)
+    property <bool> cut: txt.preferred-width > root.width - (editing ? 92px : 66px);
+    property <bool> tip-wanted: (ta.has-hover || gta.has-hover) && root.cut && !editing && !placeholder;
+    changed tip-wanted => { root.tip(self.tip-wanted); }
+    if inline-edit: Rectangle {
+        x: 54px; y: 3px; width: root.width - 86px; height: root.height - 6px;
+        border-radius: 5px; background: Theme.chip;
+        clip: true;
+        // while focused the editor wraps instead of scrolling sideways; the row grows to fit
+        property <length> want: ti.has-focus ? ti.preferred-height + 12px : 0px;
+        changed want => { root.edit-height(self.want); }
+        ti := TextInput {
+            x: 4px; width: parent.width - 8px; height: parent.height;
+            text: d.text; font-size: Theme.fs;
+            single-line: false; wrap: word-wrap;
+            // unfocused: the "…" text above shows instead
+            color: self.has-focus ? Theme.fg : transparent;
+            selection-background-color: Theme.accent.with-alpha(0.38); selection-foreground-color: Theme.fg;
+            vertical-alignment: center;
+            // save every keystroke: leaving Edit mode via ✓ destroys this field with no blur
+            edited => { root.renamed(self.text); }
+            // Enter finishes (a task is one line); after Rust applies (or rejects an empty)
+            // rename, show the stored text again
+            key-pressed(e) => {
+                if (e.text == Key.Return) { root.renamed(self.text); self.text = d.text; self.clear-focus(); return accept; }
+                reject
+            }
+            changed has-focus => {
+                root.ed-focus = self.has-focus;
+                if (!self.has-focus) { root.renamed(self.text); self.text = d.text; }
+            }
+        }
+    }
+    if editing: Rectangle {
+        x: root.width - 28px; y: (root.base-h - 20px) / 2; width: 20px; height: 20px; border-radius: 6px;
+        background: xta.has-hover ? Theme.chip : transparent;
+        Path {
+            x: 4px; y: 4px; width: 12px; height: 12px;
+            commands: "M 4.5 4.5 L 11.5 11.5 M 11.5 4.5 L 4.5 11.5"; viewbox-width: 16; viewbox-height: 16;
+            stroke: xta.has-hover ? #ff453a : Theme.muted; stroke-width: 1.6px;
+        }
+        xta := TouchArea { clicked => { root.deleted(); } }
+    }
+    Rectangle { // strike-through, draws left -> right
+        x: txt.x; y: root.base-h / 2 + 1px; height: 1.3px;
+        width: d.done ? txt.width : 0px;
+        animate width { duration: 280ms; easing: Ease.out; }
+        background: Theme.fg;
+    }
+}
+
+export component SectionHeader inherits Rectangle {
+    in property <RowData> d;
+    in property <bool> drop-hover;
+    in property <bool> editing;
+    in property <bool> confirming;   // "Hapus "<nama>"? [Ya] [Batal]"
+    in property <bool> autofocus;    // just created: focus the name and select it
+    callback clicked();
+    callback renamed(string);
+    callback deleted();
+    callback confirm-yes();
+    callback confirm-no();
+    callback grip-down(length);
+    callback grip-move(length);
+    callback grip-up();
+
+    border-radius: 10px;
+    background: ta.has-hover || gta.has-hover || drop-hover ? Theme.chip : transparent;
+    animate background { duration: 150ms; }
+    border-width: drop-hover ? 1.5px : 0px;
+    border-color: Theme.accent;
+
+    ta := TouchArea { clicked => { root.clicked(); } }
+
+    grip := Rectangle {
+        x: 2px; width: 12px; height: 16px; y: (parent.height - self.height) / 2;
+        opacity: ta.has-hover || gta.has-hover ? 0.85 : 0;
+        animate opacity { duration: 150ms; }
+        GripDots { }
+        gta := TouchArea {
+            mouse-cursor: grab;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.grip-down(grip.y + self.mouse-y);
+                }
+                if (e.kind == PointerEventKind.up) {
+                    root.grip-up();
+                }
+            }
+            moved => { root.grip-move(grip.y + self.mouse-y); }
+        }
+    }
+
+    // chevron: right / down crossfade
+    Path {
+        x: 15px; y: (parent.height - 12px) / 2; width: 12px; height: 12px;
+        commands: "M 6 4 L 10 8 L 6 12"; viewbox-width: 16; viewbox-height: 16;
+        stroke: Theme.muted; stroke-width: 1.7px; fill: transparent;
+        opacity: d.open ? 0 : 1; animate opacity { duration: 200ms; }
+    }
+    Path {
+        x: 15px; y: (parent.height - 12px) / 2; width: 12px; height: 12px;
+        commands: "M 4 6 L 8 10 L 12 6"; viewbox-width: 16; viewbox-height: 16;
+        stroke: Theme.muted; stroke-width: 1.7px; fill: transparent;
+        opacity: d.open ? 1 : 0; animate opacity { duration: 200ms; }
+    }
+    Text {
+        x: 33px; height: parent.height; width: parent.width - 70px;
+        text: d.text; color: Theme.fg; font-size: Theme.fs; font-weight: 600;
+        vertical-alignment: center; overflow: elide;
+        opacity: editing || confirming ? 0 : 1;
+    }
+    if editing && !confirming: Rectangle {
+        x: 29px; y: 4px; width: root.width - 66px; height: parent.height - 8px;
+        border-radius: 6px; background: Theme.chip;
+        ti := TextInput {
+            x: 4px; width: parent.width - 8px; height: parent.height;
+            text: d.text; color: Theme.fg; font-size: Theme.fs; font-weight: 600; single-line: true; selection-background-color: Theme.accent.with-alpha(0.38); selection-foreground-color: Theme.fg;
+            vertical-alignment: center;
+            init => { if (root.autofocus) { self.focus(); self.select-all(); } }
+            // save every keystroke: leaving Edit mode via ✓ destroys this field with no blur
+            edited => { root.renamed(self.text); }
+            // after Rust applies (or rejects an empty) rename, show the stored name again
+            accepted => { root.renamed(self.text); self.text = d.text; self.clear-focus(); }
+            changed has-focus => { if (!self.has-focus) { root.renamed(self.text); self.text = d.text; } }
+        }
+    }
+    // notes section: a soft sticky-note icon (rounded, curled corner) where to-do sections show their count
+    Path {
+        x: parent.width - 26px; y: (parent.height - 14px) / 2; width: 14px; height: 14px;
+        commands: "M 4.6 2.5 L 11.4 2.5 Q 13.5 2.5 13.5 4.6 L 13.5 9.2 Q 13.5 10 12.9 10.6 L 10.6 12.9 Q 10 13.5 9.2 13.5 L 4.6 13.5 Q 2.5 13.5 2.5 11.4 L 2.5 4.6 Q 2.5 2.5 4.6 2.5 Z M 13.3 9.4 Q 10.4 9.2 9.4 10.6 Q 9.1 11.6 9.4 13.3 M 5.3 5.8 L 10.7 5.8 M 5.3 8.3 L 8 8.3";
+        viewbox-width: 16; viewbox-height: 16;
+        stroke: Theme.muted; stroke-width: 1.3px; fill: transparent;
+        opacity: d.notes && !editing && !confirming ? 1 : 0; animate opacity { duration: 200ms; }
+    }
+    Rectangle {
+        x: parent.width - self.width - 8px; y: (parent.height - self.height) / 2;
+        height: 18px; width: max(18px, cnt.preferred-width + 10px); border-radius: 9px;
+        background: Theme.chip;
+        opacity: d.count > 0 && !d.notes && !editing && !confirming ? 1 : 0; animate opacity { duration: 200ms; }
+        cnt := Text { text: d.count; color: Theme.muted; font-size: 10.5px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+    }
+    if editing && !confirming: Rectangle {
+        x: root.width - 28px; y: (parent.height - 20px) / 2; width: 20px; height: 20px; border-radius: 6px;
+        background: dta.has-hover ? Theme.chip : transparent;
+        Path {
+            x: 4px; y: 4px; width: 12px; height: 12px;
+            commands: "M 4.5 4.5 L 11.5 11.5 M 11.5 4.5 L 4.5 11.5"; viewbox-width: 16; viewbox-height: 16;
+            stroke: dta.has-hover ? #ff453a : Theme.muted; stroke-width: 1.6px;
+        }
+        dta := TouchArea { clicked => { root.deleted(); } }
+    }
+    // delete confirmation replaces the header content
+    if confirming: Rectangle {
+        x: 0; width: root.width; height: root.height;
+        border-radius: 10px; background: Theme.chip;
+        TouchArea { } // swallow clicks so the header does not toggle
+        Text {
+            x: 12px; width: parent.width - 132px; height: parent.height;
+            text: "Hapus \"" + d.text + "\"?"; color: Theme.fg; font-size: Theme.fs; font-weight: 600;
+            vertical-alignment: center; overflow: elide;
+        }
+        Rectangle {
+            x: parent.width - 116px; y: (parent.height - 24px) / 2; width: 48px; height: 24px; border-radius: 7px;
+            background: yta.has-hover ? #ff453a : #ff453acc;
+            animate background { duration: 150ms; }
+            Text { text: "Ya"; color: #ffffff; font-size: Theme.fs * 0.92; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+            yta := TouchArea { mouse-cursor: pointer; clicked => { root.confirm-yes(); } }
+        }
+        Rectangle {
+            x: parent.width - 62px; y: (parent.height - 24px) / 2; width: 54px; height: 24px; border-radius: 7px;
+            background: nta.has-hover ? Theme.chip2 : transparent;
+            border-width: 1px; border-color: Theme.line;
+            animate background { duration: 150ms; }
+            Text { text: "Batal"; color: Theme.fg; font-size: Theme.fs * 0.92; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+            nta := TouchArea { mouse-cursor: pointer; clicked => { root.confirm-no(); } }
+        }
+    }
+}
+
+export component DoneLabel inherits Rectangle {
+    in property <RowData> d;
+    lbl := Text {
+        x: 30px; height: parent.height;
+        text: "SELESAI · " + d.count; color: Theme.muted; font-size: 9.5px; letter-spacing: 0.8px;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: lbl.x + lbl.width + 8px; width: parent.width - self.x - 8px;
+        y: parent.height / 2; height: 1px; background: Theme.line;
+    }
+}
+
+
+component PlusIcon inherits Path {
+    width: 13px; height: 13px;
+    commands: "M 8 3.5 L 8 12.5 M 3.5 8 L 12.5 8"; viewbox-width: 16; viewbox-height: 16;
+    stroke: Theme.muted; stroke-width: 1.6px;
+}
+
+// "+ Tambah tugas…" row (inert until the edit task makes it a text input)
+export component AddRow inherits Rectangle {
+    in property <RowData> d;
+    callback add(string);
+    PlusIcon { x: 34px; y: (parent.height - self.height) / 2; opacity: inp.has-focus ? 1 : 0.6; }
+    Text {
+        x: 58px; height: parent.height;
+        text: "Tambah tugas…"; color: Theme.muted; font-size: Theme.fs; opacity: 0.6;
+        vertical-alignment: center;
+        visible: inp.text == "";
+    }
+    inp := TextInput {
+        x: 58px; width: root.width - 66px; height: parent.height;
+        color: Theme.fg; font-size: Theme.fs; single-line: true; selection-background-color: Theme.accent.with-alpha(0.38); selection-foreground-color: Theme.fg; vertical-alignment: center;
+        accepted => { root.add(self.text); self.text = ""; }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { self.text = ""; self.clear-focus(); return accept; }
+            reject
+        }
+    }
+}
+
+// "+ Section baru" dashed button at the end of the list
+// Free-text note of a notes section. Always editable; grows with its text and reports
+// its height so Rust can push the rows below down.
+export component NoteRow inherits Rectangle {
+    in property <RowData> d;
+    callback edited(string);
+    callback height-changed(length);
+    property <length> want: max(ti.preferred-height + 12px, Theme.fs * 2.3 * 3);
+    changed want => { root.height-changed(self.want); }
+    init => { root.height-changed(self.want); }
+
+    border-radius: 8px;
+    background: ti.has-focus ? Theme.chip : transparent;
+    animate background { duration: 150ms; }
+    Text {
+        x: 33px; y: 6px;
+        text: "Tulis catatan…"; color: Theme.muted; font-size: Theme.fs; opacity: 0.6;
+        visible: ti.text == "";
+    }
+    ti := TextInput {
+        x: 33px; y: 6px; width: root.width - 47px; height: root.height - 12px;
+        text: d.text; color: Theme.fg; font-size: Theme.fs;
+        single-line: false; wrap: word-wrap;
+        selection-background-color: Theme.accent.with-alpha(0.38); selection-foreground-color: Theme.fg;
+        edited => { root.edited(self.text); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { self.clear-focus(); return accept; }
+            reject
+        }
+    }
+}
+
+// Click -> inline choice [To-do] [Catatan]; moving the pointer away cancels.
+export component NewSectionRow inherits Rectangle {
+    in property <RowData> d;
+    callback picked(int);   // 0 to-do, 1 notes
+    property <bool> choosing;
+    border-radius: 10px; border-width: 1px;
+    border-color: ta.has-hover || choosing ? Theme.accent : Theme.line;
+    background: ta.has-hover && !choosing ? Theme.chip : transparent;
+    animate background, border-color { duration: 150ms; }
+    ta := TouchArea {
+        clicked => { root.choosing = true; }
+        changed has-hover => { if (!self.has-hover) { root.choosing = false; } }
+
+        HorizontalLayout {
+            // tight: the + glyph has ~3 px of air inside its box, so 1 px reads as ~5 px
+            alignment: center; spacing: 1px;
+            opacity: root.choosing ? 0 : 1;
+            animate opacity { duration: 150ms; }
+            // same colour and similar weight as the label, so "+ Section baru" reads as one unit
+            PlusIcon { y: (parent.height - self.height) / 2; stroke: ta.has-hover ? Theme.fg : Theme.muted; stroke-width: 1.9px; }
+            Text { text: "Section baru"; color: ta.has-hover ? Theme.fg : Theme.muted; font-size: Theme.fs * 0.92; font-weight: 600; vertical-alignment: center; }
+        }
+        if root.choosing: HorizontalLayout {
+            padding: 4px; spacing: 4px;
+            for label[k] in ["To-do", "Catatan"]: Rectangle {
+                border-radius: 7px;
+                background: cta.has-hover ? Theme.accent : Theme.chip;
+                animate background { duration: 150ms; }
+                Text {
+                    text: label; font-size: Theme.fs * 0.92; font-weight: 600;
+                    color: cta.has-hover ? #111111 : Theme.fg;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                cta := TouchArea { mouse-cursor: pointer; clicked => { root.choosing = false; root.picked(k); } }
+            }
+        }
+    }
+}
