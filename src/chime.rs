@@ -10,9 +10,9 @@ pub fn louder_repeated(wav: &[u8], gain: f32, times: usize, gap_ms: u32) -> Opti
     // walk the chunks: fmt (PCM, 16-bit) and data
     let (mut fmt, mut data) = (None, None);
     let mut i = 12;
-    while i + 8 <= wav.len() {
+    while i + 8 <= wav.len() && (fmt.is_none() || data.is_none()) {
         let len = u32_at(wav, i + 4) as usize;
-        let body = wav.get(i + 8..i + 8 + len)?;
+        let body = wav.get(i + 8..(i + 8).checked_add(len)?)?;
         match &wav[i..i + 4] {
             b"fmt " if len >= 16 => fmt = Some(body),
             b"data" => data = Some(body),
@@ -22,7 +22,8 @@ pub fn louder_repeated(wav: &[u8], gain: f32, times: usize, gap_ms: u32) -> Opti
     }
     let (fmt, data) = (fmt?, data?);
     let (format, ch, rate, bits) = (u16_at(fmt, 0), u16_at(fmt, 2), u32_at(fmt, 4), u16_at(fmt, 14));
-    if format != 1 || bits != 16 || ch == 0 { return None; }
+    // sane values only: a bogus header must not ask for a huge buffer or overflow the sizes below
+    if format != 1 || bits != 16 || !(1..=8).contains(&ch) || !(1000..=192_000).contains(&rate) { return None; }
 
     let loud: Vec<u8> = data.chunks_exact(2)
         .flat_map(|s| {
@@ -97,5 +98,22 @@ mod tests {
         let mut v = wav(1, 1000, &[10]);
         v[34] = 8; // 8-bit
         assert_eq!(louder_repeated(&v, 1.0, 1, 0), None);
+    }
+
+    #[test]
+    fn absurd_rate_or_channels_are_refused() {
+        let mut v = wav(1, 1000, &[10]);
+        v[24..28].copy_from_slice(&u32::MAX.to_le_bytes()); // rate
+        assert_eq!(louder_repeated(&v, 1.0, 2, 400), None);
+        let mut v = wav(1, 8000, &[10]);
+        v[22..24].copy_from_slice(&65535u16.to_le_bytes()); // channels
+        assert_eq!(louder_repeated(&v, 1.0, 2, 400), None);
+    }
+
+    #[test]
+    fn a_broken_chunk_after_the_data_is_ignored() {
+        let mut v = wav(1, 8000, &[10]);
+        v.extend(b"junk"); v.extend(999u32.to_le_bytes()); v.extend(b"xy");
+        assert_eq!(louder_repeated(&v, 1.0, 1, 0).unwrap(), wav(1, 8000, &[10]));
     }
 }

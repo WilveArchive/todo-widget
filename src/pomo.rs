@@ -125,8 +125,7 @@ impl Pomo {
     }
 
     /// − / + by `delta_min` minutes. Ready: the duration, its seconds kept. Running/Paused: only
-    /// what is left,
-    /// never under 1:00 and never over the mode's limit.
+    /// what is left, never under 1:00 and never over the mode's limit.
     pub fn nudge(&mut self, delta_min: i32, now: Instant) {
         let m = self.active;
         match self.phase(m) {
