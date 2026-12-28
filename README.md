@@ -38,6 +38,18 @@ Exe ini belum ditandatangani secara digital, jadi Windows SmartScreen mungkin me
 - **Tab kecil di kanan atas** menyembunyikan widget ke tepi layar terdekat. Yang tersisa hanya tab tipis. Klik tab untuk memunculkannya lagi, atau tarik tab ke atas/bawah untuk menggesernya.
 - **–** menyembunyikan widget ke tray (lihat di bawah).
 
+## Pomodoro
+
+Timer fokus kecil dengan dua mode: **Focus** dan **Break**. Teks timernya berbahasa Inggris.
+
+- Klik **ikon jam** di kanan atas (muncul saat kursor di atas widget) untuk membuka panel timer.
+- Pilih **Focus** atau **Break**. Pilihan cepatnya 20 / 40 / 60 menit untuk Focus dan 5 / 10 / 15 menit untuk Break. Tombol **−** / **+** menggeser waktu 1 menit (Focus 1–90 menit, Break 1–30 menit).
+- **Start** memulai timer, **Pause** / **Resume** menjeda dan melanjutkan, **Reset** mengembalikan ke durasi awal. Durasi terakhir yang kamu pakai diingat.
+- Pindah ke mode lain saat timer berjalan akan **menjeda** timer itu. Sisa waktunya tidak hilang.
+- Sisa waktu tampil di sebelah judul. Saat widget disembunyikan ke tepi layar, waktunya tampil tegak di tab. Saat widget di tray, waktunya ada di tooltip ikon tray.
+- Saat waktu habis, terdengar bunyi notifikasi Windows sekali, waktu berkedip, dan muncul tawaran untuk lanjut ke mode berikutnya (**Start** atau **✕**). Semua itu hilang sendiri setelah 30 detik. Break tidak pernah mulai sendiri.
+- Menutup aplikasi (**Keluar**) menghentikan timer.
+
 ## Tray
 
 Widget tidak tampil di taskbar. Saat disembunyikan dengan **–**, ikonnya ada di **ikon tersembunyi (^)** di pojok kanan taskbar.
