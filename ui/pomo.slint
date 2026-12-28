@@ -108,29 +108,99 @@ export component PomoPanel inherits Rectangle {
     callback pause();
     callback resume();
     callback reset();
+    // the digits as a text field (only while ready): true = applied or blank, false = not a duration
+    callback type-time(string) -> bool;
+    pure callback filter(string) -> string;
+    in-out property <bool> editing;   // set false from outside to cancel (panel closed, widget hidden)
+    property <bool> invalid;
     out property <length> full-height: 176px;
     property <color> tint: root.mode == 1 ? Pomo.brk : Theme.accent;
+    property <color> ink: root.mode == 1 ? Pomo.brk-big : Theme.fg;
     property <[int]> presets: root.mode == 1 ? [5, 10, 15] : [20, 40, 60];
     clip: true;
 
+    // Any button first settles the field: a duration is applied (so Start runs it), anything
+    // else is dropped. A half-open field never outlives a click.
+    function settle() {
+        if (!root.editing) { return; }
+        root.editing = false;
+        root.type-time(fld.text);
+    }
+    changed editing => {
+        if (!self.editing) { self.invalid = false; fld.clear-focus(); }
+    }
+    // a strip Start or a mode switch can take the shown clock out of ready: the field goes
+    changed phase => { if (self.phase != 0) { self.editing = false; } }
+    changed mode => { self.editing = false; }
+
+    // a click on a bare part of the panel does not move keyboard focus in Slint: settle here
+    TouchArea { clicked => { root.settle(); } }
     Segmented {
         x: 14px; y: 10px; width: parent.width - 28px;
         items: ["Focus", "Break"]; selected: root.mode;
-        picked(i) => { root.select(i); }
+        picked(i) => { root.settle(); root.select(i); }
     }
-    RoundButton { x: parent.width / 2 - 98px; y: 55px; label: "−"; clicked => { root.nudge(-1); } }
-    Digits {
+    RoundButton { x: parent.width / 2 - 98px; y: 55px; label: "−"; clicked => { root.settle(); root.nudge(-1); } }
+    // while ready, a faint box on hover says the digits can be typed over
+    Rectangle {
+        x: dg.x - 8px; y: dg.y; width: dg.width + 16px; height: dg.height; border-radius: 8px;
+        background: Theme.chip; opacity: da.has-hover && da.enabled ? 1 : 0;
+        animate opacity { duration: 150ms; }
+    }
+    dg := Digits {
         x: (parent.width - self.width) / 2; y: 70px - self.height / 2;
         secs: root.secs; size: 34px;
-        ink: root.mode == 1 ? Pomo.brk-big : Theme.fg;
+        ink: root.ink;
         opacity: root.phase == 2 ? 0.55 : 1;
+        visible: !root.editing;
     }
-    RoundButton { x: parent.width / 2 + 68px; y: 55px; label: "+"; clicked => { root.nudge(1); } }
+    da := TouchArea {
+        x: dg.x - 8px; y: dg.y; width: dg.width + 16px; height: dg.height;
+        enabled: root.phase == 0 && !root.editing;
+        mouse-cursor: self.enabled ? text : default;
+        clicked => {
+            fld.text = (root.secs < 600 ? "0" : "") + floor(root.secs / 60) + ":" + (mod(root.secs, 60) < 10 ? "0" : "") + mod(root.secs, 60);
+            root.invalid = false;
+            root.editing = true;
+            fld.focus();
+            fld.select-all();
+        }
+    }
+    // the field: the digits' own colour; box, ring and selection in the mode's colour (red if invalid)
+    Rectangle {
+        x: dg.x - 8px; y: dg.y; width: dg.width + 16px; height: dg.height;
+        border-radius: 8px; border-width: 1px;
+        background: root.invalid ? #ff69611f : root.tint.with-alpha(0.12);
+        border-color: root.invalid ? #ff6961 : root.tint.with-alpha(0.55);
+        visible: root.editing;
+        fld := TextInput {
+            font-size: 34px; font-weight: 600; color: root.ink;
+            selection-background-color: root.tint.with-alpha(0.35);
+            selection-foreground-color: root.ink;
+            horizontal-alignment: center; vertical-alignment: center;
+            single-line: true;
+            enabled: root.editing;
+            edited => {
+                root.invalid = false;
+                if (root.filter(self.text) != self.text) { self.text = root.filter(self.text); }
+            }
+            accepted => {
+                if (root.type-time(self.text)) { root.editing = false; } else { root.invalid = true; }
+            }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) { root.editing = false; return accept; }
+                reject
+            }
+            // clicking elsewhere: a duration is applied, anything else dropped
+            changed has-focus => { if (!self.has-focus) { root.settle(); } }
+        }
+    }
+    RoundButton { x: parent.width / 2 + 68px; y: 55px; label: "+"; clicked => { root.settle(); root.nudge(1); } }
     if root.phase == 0: Segmented {
         x: 14px; y: 98px; width: parent.width - 28px; height: 24px;
         items: root.mode == 1 ? ["5 min", "10 min", "15 min"] : ["20 min", "40 min", "60 min"];
         selected: root.duration == root.presets[0] * 60 ? 0 : root.duration == root.presets[1] * 60 ? 1 : root.duration == root.presets[2] * 60 ? 2 : -1;
-        picked(i) => { root.preset(root.presets[i]); }
+        picked(i) => { root.settle(); root.preset(root.presets[i]); }
     }
     if root.phase != 0: Rectangle {
         x: 14px; y: 109px; width: parent.width - 28px; height: 3px; border-radius: 1.5px;
@@ -139,13 +209,14 @@ export component PomoPanel inherits Rectangle {
     }
     PanelButton {
         x: 14px; y: 134px; width: (parent.width - 36px) / 2;
-        label: "Reset"; clicked => { root.reset(); }
+        label: "Reset"; clicked => { root.settle(); root.reset(); }
     }
     PanelButton {
         x: 22px + (parent.width - 36px) / 2; y: 134px; width: (parent.width - 36px) / 2;
         primary: true; fill: root.tint;
         label: root.phase == 1 ? "Pause" : root.phase == 2 ? "Resume" : "Start";
         clicked => {
+            root.settle();
             if (root.phase == 1) { root.pause(); } else if (root.phase == 2) { root.resume(); } else { root.start(); }
         }
     }

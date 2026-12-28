@@ -162,6 +162,7 @@ pub fn wire(ui: &AppWindow, app: &Shared) {
         }
         Err(()) => false,
     });
+    ui.on_pomo_filter(|text| pomo::filter_typed(&text).into());
     let (a, w) = (app.clone(), ui.as_weak());
     ui.on_pomo_nudge(move |d| {
         a.borrow_mut().pomo.nudge(d, Instant::now());

@@ -88,6 +88,9 @@ export component AppWindow inherits Window {
     callback settings-toggle();   // Rust decides: the timer panel and Settings close each other
     // ---- Pomodoro (see src/pomo_ui.rs): mode 0 Focus / 1 Break; phase 0 Ready 1 Running 2 Paused 3 Done
     in-out property <bool> pomo-open;
+    // closing the panel or hiding to the edge drops a half-typed duration
+    changed pomo-open => { if (!self.pomo-open) { pp.editing = false; } }
+    changed tab-mode => { if (self.tab-mode) { pp.editing = false; } }
     in property <int> pomo-mode;
     in property <int> pomo-phase;
     in property <int> pomo-secs;
@@ -111,6 +114,7 @@ export component AppWindow inherits Window {
     callback pomo-preset(int);
     callback pomo-nudge(int);
     callback pomo-type(string) -> bool;   // digits typed in the panel; false = not a duration
+    pure callback pomo-filter(string) -> string;   // keeps digits, ':' and '.', at most 6
     callback pomo-start();
     callback pomo-pause();
     callback pomo-resume();
@@ -321,6 +325,8 @@ export component AppWindow inherits Window {
             select(i) => { root.pomo-select(i); }
             preset(m) => { root.pomo-preset(m); }
             nudge(d) => { root.pomo-nudge(d); }
+            type-time(t) => { return root.pomo-type(t); }
+            filter(t) => { return root.pomo-filter(t); }
             start => { root.pomo-start(); }
             pause => { root.pomo-pause(); }
             resume => { root.pomo-resume(); }

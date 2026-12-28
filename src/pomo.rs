@@ -329,6 +329,11 @@ pub fn parse_duration(text: &str) -> Result<Option<u32>, ()> {
     }
 }
 
+/// What the digits field keeps while typing: ASCII digits, ':' and '.', at most 6 of them.
+pub fn filter_typed(text: &str) -> String {
+    text.chars().filter(|c| c.is_ascii_digit() || *c == ':' || *c == '.').take(6).collect()
+}
+
 /// A duration as the strip says it: "10 min" when whole minutes, else "7:30".
 fn spoken(s: u32) -> String {
     if s % 60 == 0 { format!("{} min", s / 60) } else { short_clock(s) }
@@ -731,5 +736,13 @@ mod tests {
         assert!(p.set_duration(1530));  assert_eq!(p.left_secs(Mode::Focus, t0), 1530);
         p.start(t0);
         assert!(!p.set_duration(600));  assert_eq!(p.duration(Mode::Focus), 1530);
+    }
+
+    #[test]
+    fn typed_text_keeps_only_digits_and_separators() {
+        assert_eq!(filter_typed("25:30"), "25:30");
+        assert_eq!(filter_typed("2a5 m.3"), "25.3");
+        assert_eq!(filter_typed("1234567"), "123456");
+        assert_eq!(filter_typed("٣4"), "4");
     }
 }
