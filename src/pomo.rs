@@ -1,9 +1,18 @@
 //! Pomodoro: two clocks (Focus, Break) and the rules between them. Pure: time comes in as `now`.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long "time is up" lasts (pulse, strip, capsule) before it clears by itself.
+pub const DONE_FOR: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode { Focus, Break }
+
+impl Mode {
+    pub fn other(self) -> Mode {
+        match self { Mode::Focus => Mode::Break, Mode::Break => Mode::Focus }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase { Ready, Running, Paused, Done }
@@ -25,12 +34,13 @@ fn secs_until(ends: Instant, now: Instant) -> u32 {
 }
 
 /// One mode's countdown. `left_s` is what is left while not running; `ends` is set while running.
+/// `done_at` is when time ran out (noticed by `tick`), while Done.
 #[derive(Clone, Copy, Debug)]
-struct Clock { phase: Phase, total_s: u32, left_s: u32, ends: Option<Instant> }
+struct Clock { phase: Phase, total_s: u32, left_s: u32, ends: Option<Instant>, done_at: Option<Instant> }
 
 impl Clock {
     fn ready(min: u32) -> Clock {
-        Clock { phase: Phase::Ready, total_s: min * 60, left_s: min * 60, ends: None }
+        Clock { phase: Phase::Ready, total_s: min * 60, left_s: min * 60, ends: None, done_at: None }
     }
     fn left(&self, now: Instant) -> u32 {
         match (self.phase, self.ends) {
@@ -45,7 +55,7 @@ impl Clock {
         self.phase = Phase::Paused;
     }
     fn run(&mut self, now: Instant) {
-        self.ends = Some(now + std::time::Duration::from_secs(self.left_s.into()));
+        self.ends = Some(now + Duration::from_secs(self.left_s.into()));
         self.phase = Phase::Running;
     }
 }
@@ -78,9 +88,6 @@ impl Pomo {
     }
     fn clock_mut(&mut self, m: Mode) -> &mut Clock {
         match m { Mode::Focus => &mut self.focus, Mode::Break => &mut self.brk }
-    }
-    fn other(m: Mode) -> Mode {
-        match m { Mode::Focus => Mode::Break, Mode::Break => Mode::Focus }
     }
 
     pub fn phase(&self, m: Mode) -> Phase { self.clock(m).phase }
@@ -137,7 +144,7 @@ impl Pomo {
     pub fn start(&mut self, now: Instant) {
         let m = self.active;
         if self.phase(m) != Phase::Ready { return; }
-        self.clock_mut(Self::other(m)).pause(now);
+        self.clock_mut(m.other()).pause(now);
         *self.clock_mut(m) = Clock::ready(self.minutes(m));
         self.clock_mut(m).run(now);
     }
@@ -150,8 +157,85 @@ impl Pomo {
     pub fn resume(&mut self, now: Instant) {
         let m = self.active;
         if self.phase(m) != Phase::Paused { return; }
-        self.clock_mut(Self::other(m)).pause(now);
+        self.clock_mut(m.other()).pause(now);
         self.clock_mut(m).run(now);
+    }
+
+    /// Advance time. Returns the mode whose time just ran out (once). A mode Done for
+    /// `DONE_FOR` goes back to Ready by itself.
+    pub fn tick(&mut self, now: Instant) -> Option<Mode> {
+        let mut finished = None;
+        for m in [Mode::Focus, Mode::Break] {
+            let min = self.minutes(m);
+            let c = self.clock_mut(m);
+            match c.phase {
+                Phase::Done if c.done_at.is_some_and(|d| now.saturating_duration_since(d) >= DONE_FOR) => {
+                    *c = Clock::ready(min);
+                }
+                Phase::Running if c.left(now) == 0 => {
+                    c.phase = Phase::Done;
+                    c.left_s = 0;
+                    c.ends = None;
+                    c.done_at = Some(now);
+                    finished = Some(m);
+                }
+                _ => {}
+            }
+        }
+        finished
+    }
+
+    fn done_mode(&self) -> Option<Mode> {
+        [Mode::Focus, Mode::Break].into_iter().find(|m| self.phase(*m) == Phase::Done)
+    }
+
+    /// Strip "Start": the finished mode goes back to Ready and the other one runs, resumed from
+    /// what was left if it was paused, else from its saved duration.
+    pub fn start_next(&mut self, now: Instant) {
+        let Some(d) = self.done_mode() else { return };
+        *self.clock_mut(d) = Clock::ready(self.minutes(d));
+        let n = d.other();
+        if self.phase(n) != Phase::Paused { *self.clock_mut(n) = Clock::ready(self.minutes(n)); }
+        self.clock_mut(n).run(now);
+        self.active = n;
+    }
+
+    /// Strip "✕": time-up ends, nothing starts.
+    pub fn dismiss(&mut self) {
+        if let Some(d) = self.done_mode() { *self.clock_mut(d) = Clock::ready(self.minutes(d)); }
+    }
+
+    /// Opening the panel while time is up ends it; the panel shows the next mode.
+    pub fn open_panel(&mut self) {
+        if let Some(d) = self.done_mode() {
+            self.dismiss();
+            self.active = d.other();
+        }
+    }
+
+    /// The tick timer is only needed while a clock runs or time-up is showing.
+    pub fn needs_tick(&self) -> bool {
+        [Mode::Focus, Mode::Break].iter().any(|m| matches!(self.phase(*m), Phase::Running | Phase::Done))
+    }
+
+    /// What the header capsule, the edge tab and the tray tooltip show: Running, else Done,
+    /// else Paused; None when both are Ready.
+    pub fn badge(&self, now: Instant) -> Option<Badge> {
+        [Phase::Running, Phase::Done, Phase::Paused].into_iter().find_map(|ph| {
+            [Mode::Focus, Mode::Break].into_iter().find(|m| self.phase(*m) == ph)
+                .map(|m| Badge { mode: m, phase: ph, left_s: self.left_secs(m, now) })
+        })
+    }
+
+    /// Share of the countdown already used, 0..=1.
+    pub fn progress(&self, m: Mode, now: Instant) -> f32 {
+        let c = self.clock(m);
+        match c.phase {
+            Phase::Ready => 0.0,
+            Phase::Done => 1.0,
+            _ if c.total_s == 0 => 1.0,
+            _ => (1.0 - c.left(now) as f32 / c.total_s as f32).clamp(0.0, 1.0),
+        }
     }
 
     /// Back to Ready with the saved duration.
@@ -161,6 +245,43 @@ impl Pomo {
             *self.clock_mut(m) = Clock::ready(self.minutes(m));
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Badge { pub mode: Mode, pub phase: Phase, pub left_s: u32 }
+
+/// "MM:SS", minutes zero-padded to two digits (the longest is 90:00).
+pub fn clock_text(secs: u32) -> String {
+    format!("{:02}:{:02}", secs / 60, secs % 60)
+}
+
+fn mode_name(m: Mode) -> &'static str {
+    match m { Mode::Focus => "Focus", Mode::Break => "Break" }
+}
+
+/// Tray icon tooltip.
+pub fn tooltip(b: Option<Badge>) -> String {
+    let Some(b) = b else { return "To-do List".into() };
+    let what = match (b.phase, b.mode) {
+        (Phase::Done, Mode::Focus) => "Focus complete".into(),
+        (Phase::Done, Mode::Break) => "Break over".into(),
+        (Phase::Paused, m) => format!("{} paused {}", mode_name(m), clock_text(b.left_s)),
+        (_, m) => format!("{} {}", mode_name(m), clock_text(b.left_s)),
+    };
+    format!("To-do List · {what}")
+}
+
+/// Title and line of the time-up strip after `done` ran out. The next mode resumes from
+/// `next_paused_left` if it is paused, else starts its `next_min` minutes.
+pub fn strip_text(done: Mode, next_min: u32, next_paused_left: Option<u32>) -> (String, String) {
+    let sub = match (done, next_paused_left) {
+        (Mode::Focus, Some(l)) => format!("Take a break? {} left", clock_text(l)),
+        (Mode::Focus, None) => format!("Take a {next_min} min break?"),
+        (Mode::Break, Some(l)) => format!("Back to focus? {} left", clock_text(l)),
+        (Mode::Break, None) => format!("Back to focus for {next_min} min?"),
+    };
+    let title = match done { Mode::Focus => "Focus complete", Mode::Break => "Break over" };
+    (title.into(), sub)
 }
 
 #[cfg(test)]
@@ -269,6 +390,182 @@ mod tests {
         p.select(Mode::Focus, t0 + s(9));
         assert_eq!(p.active, Mode::Focus);
         assert_eq!(p.phase(Mode::Focus), Phase::Paused);
+    }
+
+    /// Focus 1 min, started at t0 and run out (Done) at t0+60s.
+    fn focus_done(t0: Instant) -> Pomo {
+        let mut p = Pomo::new(1, 10);
+        p.start(t0);
+        assert_eq!(p.tick(t0 + s(60)), Some(Mode::Focus));
+        p
+    }
+
+    /// Focus paused at 18:42, then Break (10 min) run out.
+    fn break_done_with_focus_paused(t0: Instant) -> (Pomo, Instant) {
+        let mut p = Pomo::new(40, 10);
+        p.start(t0);
+        p.select(Mode::Break, t0 + s(1278));
+        p.start(t0 + s(1278));
+        let end = t0 + s(1278 + 600);
+        assert_eq!(p.tick(end), Some(Mode::Break));
+        (p, end)
+    }
+
+    #[test]
+    fn tick_reports_done_once() {
+        let t0 = Instant::now();
+        let mut p = Pomo::new(1, 10);
+        p.start(t0);
+        assert_eq!(p.tick(t0 + s(59)), None);
+        assert_eq!(p.tick(t0 + s(60)), Some(Mode::Focus));
+        assert_eq!(p.tick(t0 + s(61)), None);
+        assert_eq!(p.phase(Mode::Focus), Phase::Done);
+    }
+
+    #[test]
+    fn late_tick_finishes_once() {
+        let t0 = Instant::now();
+        let mut p = Pomo::new(40, 10);
+        p.start(t0);
+        let late = t0 + s(10 * 3600);
+        assert_eq!(p.tick(late), Some(Mode::Focus));
+        assert_eq!(p.left_secs(Mode::Focus, late), 0);
+        assert_eq!(p.tick(late + s(1)), None);
+    }
+
+    #[test]
+    fn start_next_after_focus_runs_break() {
+        let t0 = Instant::now();
+        let mut p = focus_done(t0);
+        p.start_next(t0 + s(62));
+        assert_eq!(p.phase(Mode::Focus), Phase::Ready);
+        assert_eq!(p.phase(Mode::Break), Phase::Running);
+        assert_eq!(p.left_secs(Mode::Break, t0 + s(62)), 600);
+        assert_eq!(p.active, Mode::Break);
+    }
+
+    #[test]
+    fn start_next_resumes_paused_other() {
+        let t0 = Instant::now();
+        let (mut p, end) = break_done_with_focus_paused(t0);
+        p.start_next(end + s(2));
+        assert_eq!(p.phase(Mode::Focus), Phase::Running);
+        assert_eq!(p.left_secs(Mode::Focus, end + s(2)), 1122);
+        assert_eq!(p.phase(Mode::Break), Phase::Ready);
+        assert_eq!(p.active, Mode::Focus);
+    }
+
+    #[test]
+    fn done_clears_after_30_seconds() {
+        let t0 = Instant::now();
+        let mut p = focus_done(t0);
+        assert_eq!(p.tick(t0 + s(89)), None);
+        assert_eq!(p.phase(Mode::Focus), Phase::Done);
+        assert_eq!(p.tick(t0 + s(90)), None);
+        assert_eq!(p.phase(Mode::Focus), Phase::Ready);
+        assert_eq!(p.badge(t0 + s(90)), None);
+        assert!(!p.needs_tick());
+    }
+
+    #[test]
+    fn done_clearing_reveals_paused_badge() {
+        let t0 = Instant::now();
+        let (mut p, end) = break_done_with_focus_paused(t0);
+        p.tick(end + s(30));
+        assert_eq!(p.phase(Mode::Break), Phase::Ready);
+        assert_eq!(p.badge(end + s(30)), Some(Badge { mode: Mode::Focus, phase: Phase::Paused, left_s: 1122 }));
+    }
+
+    #[test]
+    fn dismiss_starts_nothing() {
+        let t0 = Instant::now();
+        let mut p = focus_done(t0);
+        p.dismiss();
+        assert_eq!(p.phase(Mode::Focus), Phase::Ready);
+        assert_eq!(p.phase(Mode::Break), Phase::Ready);
+        assert!(!p.needs_tick());
+    }
+
+    #[test]
+    fn open_panel_ends_done_and_shows_next_mode() {
+        let t0 = Instant::now();
+        let mut p = focus_done(t0);
+        p.open_panel();
+        assert_eq!(p.phase(Mode::Focus), Phase::Ready);
+        assert_eq!(p.phase(Mode::Break), Phase::Ready);
+        assert_eq!(p.active, Mode::Break);
+    }
+
+    #[test]
+    fn badge_prefers_running_then_done_then_paused() {
+        let t0 = Instant::now();
+        let mut p = Pomo::new(40, 1);
+        p.start(t0);
+        p.select(Mode::Break, t0 + s(100)); // Focus paused at 2300
+        assert_eq!(p.badge(t0 + s(100)).map(|b| b.phase), Some(Phase::Paused));
+        p.start(t0 + s(100));
+        assert_eq!(p.badge(t0 + s(110)), Some(Badge { mode: Mode::Break, phase: Phase::Running, left_s: 50 }));
+        p.tick(t0 + s(160));
+        assert_eq!(p.badge(t0 + s(161)), Some(Badge { mode: Mode::Break, phase: Phase::Done, left_s: 0 }));
+    }
+
+    #[test]
+    fn no_badge_when_all_ready() {
+        let p = Pomo::new(40, 10);
+        assert_eq!(p.badge(Instant::now()), None);
+    }
+
+    #[test]
+    fn needs_tick_only_while_running_or_done() {
+        let t0 = Instant::now();
+        let mut p = Pomo::new(1, 10);
+        assert!(!p.needs_tick());
+        p.start(t0);
+        assert!(p.needs_tick());
+        p.pause(t0 + s(5));
+        assert!(!p.needs_tick());
+        p.resume(t0 + s(5));
+        p.tick(t0 + s(60));
+        assert_eq!(p.phase(Mode::Focus), Phase::Done);
+        assert!(p.needs_tick());
+    }
+
+    #[test]
+    fn clock_text_pads() {
+        assert_eq!(clock_text(0), "00:00");
+        assert_eq!(clock_text(59), "00:59");
+        assert_eq!(clock_text(5400), "90:00");
+    }
+
+    #[test]
+    fn tooltip_texts() {
+        let b = |mode, phase, left_s| Some(Badge { mode, phase, left_s });
+        assert_eq!(tooltip(None), "To-do List");
+        assert_eq!(tooltip(b(Mode::Focus, Phase::Running, 1499)), "To-do List · Focus 24:59");
+        assert_eq!(tooltip(b(Mode::Break, Phase::Running, 501)), "To-do List · Break 08:21");
+        assert_eq!(tooltip(b(Mode::Focus, Phase::Paused, 1122)), "To-do List · Focus paused 18:42");
+        assert_eq!(tooltip(b(Mode::Focus, Phase::Done, 0)), "To-do List · Focus complete");
+        assert_eq!(tooltip(b(Mode::Break, Phase::Done, 0)), "To-do List · Break over");
+    }
+
+    #[test]
+    fn strip_texts() {
+        let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(strip_text(Mode::Focus, 10, None), t("Focus complete", "Take a 10 min break?"));
+        assert_eq!(strip_text(Mode::Break, 40, None), t("Break over", "Back to focus for 40 min?"));
+        assert_eq!(strip_text(Mode::Break, 40, Some(1122)), t("Break over", "Back to focus? 18:42 left"));
+        assert_eq!(strip_text(Mode::Focus, 10, Some(501)), t("Focus complete", "Take a break? 08:21 left"));
+    }
+
+    #[test]
+    fn progress_runs_zero_to_one() {
+        let t0 = Instant::now();
+        let mut p = Pomo::new(40, 10);
+        assert_eq!(p.progress(Mode::Focus, t0), 0.0);
+        p.start(t0);
+        assert!((p.progress(Mode::Focus, t0 + s(1200)) - 0.5).abs() < 1e-6);
+        p.tick(t0 + s(2400));
+        assert_eq!(p.progress(Mode::Focus, t0 + s(2400)), 1.0);
     }
 
     #[test]
