@@ -1,6 +1,7 @@
 //! Persistence: board.json in %APPDATA%\TodoWidget, written atomically and debounced.
 
 use crate::model::{Board, Side, WindowState};
+use crate::pomo::{self, Mode};
 use slint::{Timer, TimerMode};
 use std::{cell::RefCell, io, path::{Path, PathBuf}, rc::Rc, time::Duration};
 
@@ -23,8 +24,13 @@ pub fn load_checked(p: &Path) -> (Board, bool) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return (Board::sample(), true),
         Err(_) => return (Board::sample(), false),
     };
-    match serde_json::from_slice(&bytes) {
-        Ok(b) => (b, true),
+    match serde_json::from_slice::<Board>(&bytes) {
+        Ok(mut b) => {
+            let st = &mut b.settings;
+            st.focus_min = pomo::clamp_min(Mode::Focus, st.focus_min);
+            st.break_min = pomo::clamp_min(Mode::Break, st.break_min);
+            (b, true)
+        }
         Err(_) => {
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             let backed_up = std::fs::rename(p, p.with_file_name(format!("board.corrupt-{secs}.json"))).is_ok();
@@ -152,6 +158,26 @@ mod tests {
         let (b, writable) = load_checked(&p);
         assert_eq!((b, writable), (Board::sample(), true));
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "no corrupt backup made");
+    }
+
+    #[test]
+    fn old_board_gets_default_durations() {
+        // a v0.1 board has settings without the Pomodoro durations
+        let d = tmp_dir("olddur");
+        let p = d.join("board.json");
+        std::fs::write(&p, r#"{"sections":[],"next_id":1,"settings":{"style":"Matte","accent":16766474,"font":"M","window":null,"tray_hint_seen":true}}"#).unwrap();
+        let (b, writable) = load_checked(&p);
+        assert!(writable);
+        assert_eq!((b.settings.focus_min, b.settings.break_min), (40, 10));
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "no corrupt backup made");
+    }
+
+    #[test]
+    fn stored_durations_are_clamped() {
+        let p = tmp_dir("clampdur").join("board.json");
+        std::fs::write(&p, r#"{"sections":[],"next_id":1,"settings":{"focus_min":0,"break_min":500}}"#).unwrap();
+        let b = load(&p);
+        assert_eq!((b.settings.focus_min, b.settings.break_min), (1, 30));
     }
 
     #[test]

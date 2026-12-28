@@ -3,6 +3,7 @@
 mod export;
 mod layout;
 mod model;
+mod pomo;
 mod slots;
 mod store;
 mod tray;
