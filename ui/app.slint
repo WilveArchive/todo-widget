@@ -8,7 +8,7 @@ import "../fonts/Geist-Bold.ttf";
 
 import { RowData, Theme, Ease } from "theme.slint";
 import { IconButton, SettingsPanel } from "settings.slint";
-import { PomoPanel, PomoPill } from "pomo.slint";
+import { PomoPanel, PomoPill, PomoStrip } from "pomo.slint";
 import { GripDots, Radio, TaskRow, SectionHeader, DoneLabel, AddRow, NewSectionRow, NoteRow } from "rows.slint";
 export { Theme } from "theme.slint";
 
@@ -97,6 +97,13 @@ export component AppWindow inherits Window {
     in property <int> pill-mode;
     in property <int> pill-phase;
     in property <int> pill-secs;
+    in property <bool> pulse;          // time up: tint on/off (500 ms), see pomo_ui::pulse_at
+    in property <bool> strip-shown;
+    in property <int> strip-mode;      // mode that ran out
+    in property <string> strip-title;
+    in property <string> strip-sub;
+    callback strip-start();
+    callback strip-close();
     callback pomo-toggle();
     callback pomo-select(int);
     callback pomo-preset(int);
@@ -195,7 +202,7 @@ export component AppWindow inherits Window {
         // running / paused / time-up timer: capsule right after the title (click = timer panel)
         if root.pill-shown: PomoPill {
             x: 32px + title.preferred-width + 8px; y: 13px;
-            mode: root.pill-mode; phase: root.pill-phase; secs: root.pill-secs;
+            mode: root.pill-mode; phase: root.pill-phase; secs: root.pill-secs; pulse: root.pulse;
             clicked => { root.pomo-toggle(); }
         }
         // "–" hides to the tray; yellow circle only when hovered (macOS minimize)
@@ -261,9 +268,19 @@ export component AppWindow inherits Window {
         }
         Rectangle { x: 14px; y: 48px; width: parent.width - 28px; height: 1px; background: Theme.line; }
 
+        // ---- time-up strip (right under the header, above settings / timer panel) ----
+        st := PomoStrip {
+            y: 49px; width: parent.width;
+            height: root.strip-shown ? self.full-height : 0px;
+            animate height { duration: root.strip-shown ? 340ms : 220ms; easing: Ease.out; }
+            mode: root.strip-mode; title: root.strip-title; sub: root.strip-sub;
+            start => { root.strip-start(); }
+            close => { root.strip-close(); }
+        }
+
         // ---- settings (slides open under the header) ----
         sp := SettingsPanel {
-            y: 49px; width: parent.width;
+            y: 49px + st.height; width: parent.width;
             height: root.settings-open ? self.full-height : 0px;
             animate height { duration: root.settings-open ? 340ms : 220ms; easing: Ease.out; }
             style: root.st-style; font: root.st-font; accent: root.st-accent; accents: root.accents;
@@ -278,7 +295,7 @@ export component AppWindow inherits Window {
 
         // ---- Pomodoro timer panel (slides open under the header / settings) ----
         pp := PomoPanel {
-            y: 49px + sp.height; width: parent.width;
+            y: 49px + st.height + sp.height; width: parent.width;
             height: root.pomo-open ? self.full-height : 0px;
             animate height { duration: root.pomo-open ? 340ms : 220ms; easing: Ease.out; }
             mode: root.pomo-mode; phase: root.pomo-phase; secs: root.pomo-secs;
@@ -294,7 +311,7 @@ export component AppWindow inherits Window {
 
         // ---- list ----
         wheel := TouchArea {
-            y: 49px + sp.height + pp.height; height: parent.height - 49px - sp.height - pp.height;
+            y: 49px + st.height + sp.height + pp.height; height: parent.height - 49px - st.height - sp.height - pp.height;
             scroll-event(e) => {
                 root.tip-clear();
                 flick.content-y = max(min(0px, flick.height - flick.content-height), min(0px, flick.content-y + e.delta-y));

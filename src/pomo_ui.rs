@@ -1,8 +1,8 @@
 //! Wiring between the Pomodoro rules (`pomo.rs`) and the window: callbacks, the tick timer,
 //! and pushing the current state into Slint properties.
 
-use crate::pomo::{Mode, Phase, Pomo};
-use crate::{persist, AppWindow, Shared};
+use crate::pomo::{self, Mode, Phase, Pomo, DONE_FOR};
+use crate::{persist, win, AppWindow, Shared};
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,11 @@ pub fn panels_after(toggle_pomo: bool, settings_open: bool, pomo_open: bool) -> 
     }
 }
 
+/// Time-up pulse: on for the first half of every second, for `DONE_FOR`.
+pub fn pulse_at(done: bool, since_done: Duration) -> bool {
+    done && since_done < DONE_FOR && (since_done.as_millis() / 500) % 2 == 0
+}
+
 fn has_done(p: &Pomo) -> bool {
     p.phase(Mode::Focus) == Phase::Done || p.phase(Mode::Break) == Phase::Done
 }
@@ -45,8 +50,13 @@ pub fn push(app: &Shared, ui: &AppWindow) {
         let p = &st.pomo;
         let m = p.active;
         ui.set_pomo_mode(mode_i(m));
-        ui.set_pomo_phase(phase_i(p.phase(m)));
-        ui.set_pomo_secs(p.left_secs(m, now) as i32);
+        // the panel shows a finished mode as ready to go again
+        let (phase, secs) = match p.phase(m) {
+            Phase::Done => (Phase::Ready, p.minutes(m) * 60),
+            ph => (ph, p.left_secs(m, now)),
+        };
+        ui.set_pomo_phase(phase_i(phase));
+        ui.set_pomo_secs(secs as i32);
         ui.set_pomo_min(p.minutes(m) as i32);
         ui.set_pomo_progress(p.progress(m, now));
         let b = p.badge(now);
@@ -56,6 +66,18 @@ pub fn push(app: &Shared, ui: &AppWindow) {
             ui.set_pill_phase(phase_i(b.phase));
             ui.set_pill_secs(b.left_s as i32);
         }
+        let done = [Mode::Focus, Mode::Break].into_iter().find(|m| p.phase(*m) == Phase::Done);
+        let since = p.done_for(now);
+        ui.set_pulse(pulse_at(since.is_some(), since.unwrap_or_default()));
+        ui.set_strip_shown(done.is_some());
+        if let Some(d) = done {
+            let n = d.other();
+            let paused = (p.phase(n) == Phase::Paused).then(|| p.left_secs(n, now));
+            let (title, sub) = pomo::strip_text(d, p.minutes(n), paused);
+            ui.set_strip_mode(mode_i(d));
+            ui.set_strip_title(title.into());
+            ui.set_strip_sub(sub.into());
+        }
         p.needs_tick()
     };
     TICK.with(|t| {
@@ -63,7 +85,8 @@ pub fn push(app: &Shared, ui: &AppWindow) {
             let (a, w) = (app.clone(), ui.as_weak());
             t.start(TimerMode::Repeated, Duration::from_millis(250), move || {
                 let Some(ui) = w.upgrade() else { return };
-                a.borrow_mut().pomo.tick(Instant::now());
+                let finished = a.borrow_mut().pomo.tick(Instant::now());
+                if finished.is_some() { win::notify_sound(); }
                 push(&a, &ui);
             });
         } else if !needs && t.running() {
@@ -85,6 +108,8 @@ pub fn wire(ui: &AppWindow, app: &Shared) {
     ui.on_pomo_pause(act(app, ui, |p, now| p.pause(now)));
     ui.on_pomo_resume(act(app, ui, |p, now| p.resume(now)));
     ui.on_pomo_reset(act(app, ui, |p, _| p.reset()));
+    ui.on_strip_start(act(app, ui, |p, now| p.start_next(now)));
+    ui.on_strip_close(act(app, ui, |p, _| p.dismiss()));
 
     // Start: the duration used is the one to remember next time
     let (a, w) = (app.clone(), ui.as_weak());
@@ -145,6 +170,18 @@ pub fn wire(ui: &AppWindow, app: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pulse_flips_every_half_second_only_while_done() {
+        let ms = Duration::from_millis;
+        assert!(pulse_at(true, ms(0)));
+        assert!(pulse_at(true, ms(499)));
+        assert!(!pulse_at(true, ms(500)));
+        assert!(pulse_at(true, ms(1000)));
+        assert!(!pulse_at(true, Duration::from_secs(30)));
+        assert!(!pulse_at(true, Duration::from_secs(31)));
+        assert!(!pulse_at(false, ms(0)));
+    }
 
     #[test]
     fn opening_one_panel_closes_the_other() {

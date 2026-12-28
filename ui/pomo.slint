@@ -44,12 +44,17 @@ export component PomoPill inherits Rectangle {
     in property <int> mode;
     in property <int> phase;
     in property <int> secs;
+    in property <bool> pulse;   // time up: tint on / off, flipped every 500 ms by Rust
     callback clicked();
     property <color> tint: root.mode == 1 ? Pomo.brk : Theme.accent;
+    property <bool> lit: root.phase == 3 && root.pulse;
     height: 22px; border-radius: 11px;
     width: 8px + 6px + 5px + dg.width + 8px;
-    background: ta.has-hover ? Theme.chip2 : Theme.chip;
-    animate background { duration: 150ms; }
+    // time up: the digits keep their colour; only the tint and the ring breathe
+    background: root.lit ? root.tint.with-alpha(0.3) : ta.has-hover ? Theme.chip2 : Theme.chip;
+    border-width: root.phase == 3 ? 1px : 0px;
+    border-color: root.lit ? root.tint.with-alpha(0.6) : root.tint.with-alpha(0);
+    animate background, border-color { duration: root.phase == 3 ? 500ms : 150ms; easing: ease-in-out; }
     opacity: root.phase == 2 ? 0.55 : 1;
     // dot: filled while running, a hollow ring while paused
     Rectangle {
@@ -145,4 +150,49 @@ export component PomoPanel inherits Rectangle {
         }
     }
     Rectangle { x: 14px; y: parent.height - 1px; width: parent.width - 28px; height: 1px; background: Theme.line; }
+}
+
+// Time-up strip under the header. mode = the mode that just ran out (0 Focus, 1 Break):
+// after Focus it offers a Break (blue), after Break it offers Focus (accent).
+export component PomoStrip inherits Rectangle {
+    in property <int> mode;
+    in property <string> title;
+    in property <string> sub;
+    callback start();
+    callback close();
+    out property <length> full-height: 52px;
+    property <color> next: root.mode == 0 ? Pomo.brk : Theme.accent;
+    clip: true;
+    Rectangle {
+        x: 8px; y: 8px; width: parent.width - 16px; height: 42px; border-radius: 9px;
+        background: root.next.with-alpha(0.13);
+        border-width: 1px; border-color: root.next.with-alpha(0.33);
+        Text {
+            x: 12px; y: 6px; width: parent.width - 120px; height: 16px;
+            text: root.title; font-size: 12px; font-weight: 600; color: Theme.fg;
+            vertical-alignment: center; overflow: elide;
+        }
+        Text {
+            x: 12px; y: 21px; width: parent.width - 120px; height: 15px;
+            text: root.sub; font-size: 11px; color: Theme.muted;
+            vertical-alignment: center; overflow: elide;
+        }
+        Rectangle {
+            x: parent.width - 94px; y: 8px; width: 52px; height: 26px; border-radius: 7px;
+            background: sa.pressed ? root.next.darker(0.1) : root.next;
+            Text { text: "Start"; font-size: 12px; font-weight: 600; color: #111111; horizontal-alignment: center; vertical-alignment: center; }
+            sa := TouchArea { mouse-cursor: pointer; clicked => { root.start(); } }
+        }
+        Rectangle {
+            x: parent.width - 36px; y: 8px; width: 26px; height: 26px; border-radius: 7px;
+            background: xa.has-hover ? Theme.chip : transparent;
+            animate background { duration: 150ms; }
+            Path {
+                x: 8px; y: 8px; width: 10px; height: 10px;
+                commands: "M 2 2 L 14 14 M 14 2 L 2 14"; viewbox-width: 16; viewbox-height: 16;
+                stroke: Theme.muted; stroke-width: 1.7px; fill: transparent;
+            }
+            xa := TouchArea { mouse-cursor: pointer; clicked => { root.close(); } }
+        }
+    }
 }

@@ -101,10 +101,15 @@ impl Pomo {
         self.active = m;
     }
 
-    /// Quick pick (20/40/60 or 5/10/15): only while the shown mode is Ready.
+    /// Ready, or Done (the panel shows a finished mode as ready to go again).
+    fn idle(&self, m: Mode) -> bool {
+        matches!(self.phase(m), Phase::Ready | Phase::Done)
+    }
+
+    /// Quick pick (20/40/60 or 5/10/15): only while the shown mode is idle.
     pub fn preset(&mut self, min: u32) {
         let m = self.active;
-        if self.phase(m) != Phase::Ready { return; }
+        if !self.idle(m) { return; }
         self.set_minutes(m, min);
         *self.clock_mut(m) = Clock::ready(self.minutes(m));
     }
@@ -114,7 +119,7 @@ impl Pomo {
     pub fn nudge(&mut self, delta_min: i32, now: Instant) {
         let m = self.active;
         match self.phase(m) {
-            Phase::Ready => {
+            Phase::Ready | Phase::Done => {
                 let min = (self.minutes(m) as i32 + delta_min).max(0) as u32;
                 self.set_minutes(m, min);
                 *self.clock_mut(m) = Clock::ready(self.minutes(m));
@@ -135,15 +140,14 @@ impl Pomo {
                 c.left_s = new as u32;
                 if c.phase == Phase::Running { c.run(now); }
             }
-            Phase::Done => {}
         }
     }
 
-    /// Start the shown mode from Ready (its duration is the one remembered). A clock running in
-    /// the other mode is paused first: only one ever runs.
+    /// Start the shown mode from Ready or Done (its duration is the one remembered). A clock
+    /// running in the other mode is paused first: only one ever runs.
     pub fn start(&mut self, now: Instant) {
         let m = self.active;
-        if self.phase(m) != Phase::Ready { return; }
+        if !self.idle(m) { return; }
         self.clock_mut(m.other()).pause(now);
         *self.clock_mut(m) = Clock::ready(self.minutes(m));
         self.clock_mut(m).run(now);
@@ -211,6 +215,12 @@ impl Pomo {
             self.dismiss();
             self.active = d.other();
         }
+    }
+
+    /// How long time-up has been showing (None when no mode is Done).
+    pub fn done_for(&self, now: Instant) -> Option<Duration> {
+        let d = self.done_mode()?;
+        self.clock(d).done_at.map(|t| now.saturating_duration_since(t))
     }
 
     /// The tick timer is only needed while a clock runs or time-up is showing.
@@ -566,6 +576,24 @@ mod tests {
         assert!((p.progress(Mode::Focus, t0 + s(1200)) - 0.5).abs() < 1e-6);
         p.tick(t0 + s(2400));
         assert_eq!(p.progress(Mode::Focus, t0 + s(2400)), 1.0);
+    }
+
+    #[test]
+    fn done_for_counts_from_time_up() {
+        let t0 = Instant::now();
+        let p = focus_done(t0);
+        assert_eq!(p.done_for(t0 + s(70)), Some(s(10)));
+        assert_eq!(Pomo::new(40, 10).done_for(t0), None);
+    }
+
+    #[test]
+    fn start_from_done_restarts_that_mode() {
+        // the panel shows a Done mode as ready to go again: Start runs it from its duration
+        let t0 = Instant::now();
+        let mut p = focus_done(t0);
+        p.start(t0 + s(65));
+        assert_eq!(p.phase(Mode::Focus), Phase::Running);
+        assert_eq!(p.left_secs(Mode::Focus, t0 + s(65)), 60);
     }
 
     #[test]

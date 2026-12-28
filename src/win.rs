@@ -209,6 +209,18 @@ pub fn single_instance(name: &str) -> Option<InstanceGuard> {
 
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 
+/// Pomodoro time-up: the Windows notification sound, once, without blocking. If that sound is
+/// not set up, the asterisk sound, falling back to the default beep.
+pub fn notify_sound() {
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
+    let hmod = std::ptr::null_mut();
+    unsafe {
+        if PlaySoundW(wide("SystemNotification").as_ptr(), hmod, SND_ALIAS | SND_ASYNC | SND_NODEFAULT) == 0 {
+            PlaySoundW(wide("SystemAsterisk").as_ptr(), hmod, SND_ALIAS | SND_ASYNC);
+        }
+    }
+}
+
 /// String value `name` under HKEY_CURRENT_USER\`key`, if present.
 pub fn reg_get(key: &str, name: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
