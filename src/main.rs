@@ -882,7 +882,13 @@ fn wire_hide(ui: &AppWindow, app: &Shared) {
             win::animate_window(w2.clone(), PhysicalPosition::new(sx, ty), PhysicalPosition::new(ex, ty), 250, win::ease_out,
                 Box::new(move || {
                     a3.borrow_mut().moving = false;
-                    if let Some(ui) = w3.upgrade() { persist(&a3, &ui); }
+                    if let Some(ui) = w3.upgrade() {
+                        // time-up may have ended mid-slide (retab skips while moving, and the
+                        // tick has stopped since): size the tab for what shows now
+                        let timer = a3.borrow().pomo.badge(std::time::Instant::now()).is_some();
+                        retab(&a3, &ui, timer);
+                        persist(&a3, &ui);
+                    }
                 }));
         }));
     });

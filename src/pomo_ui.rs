@@ -100,6 +100,27 @@ pub fn push(app: &Shared, ui: &AppWindow) {
     });
 }
 
+/// Save the durations the clocks will use as "last used" (spec: remembered when started).
+fn remember_durations(st: &mut crate::App) {
+    st.board.settings.focus_min = st.pomo.minutes(Mode::Focus);
+    st.board.settings.break_min = st.pomo.minutes(Mode::Break);
+}
+
+/// Start something (panel Start or strip Start), remember the durations, save, refresh.
+fn start_with(app: &Shared, ui: &AppWindow, f: fn(&mut Pomo, Instant)) -> impl Fn() + 'static {
+    let (a, w) = (app.clone(), ui.as_weak());
+    move || {
+        let Some(ui) = w.upgrade() else { return };
+        {
+            let mut st = a.borrow_mut();
+            f(&mut st.pomo, Instant::now());
+            remember_durations(&mut st);
+        }
+        persist(&a, &ui);
+        push(&a, &ui);
+    }
+}
+
 /// Callback that applies `f` to the clocks, then refreshes the window.
 fn act(app: &Shared, ui: &AppWindow, f: fn(&mut Pomo, Instant)) -> impl Fn() + 'static {
     let (a, w) = (app.clone(), ui.as_weak());
@@ -113,23 +134,11 @@ pub fn wire(ui: &AppWindow, app: &Shared) {
     ui.on_pomo_pause(act(app, ui, |p, now| p.pause(now)));
     ui.on_pomo_resume(act(app, ui, |p, now| p.resume(now)));
     ui.on_pomo_reset(act(app, ui, |p, _| p.reset()));
-    ui.on_strip_start(act(app, ui, |p, now| p.start_next(now)));
+    ui.on_strip_start(start_with(app, ui, |p, now| p.start_next(now)));
     ui.on_strip_close(act(app, ui, |p, _| p.dismiss()));
 
     // Start: the duration used is the one to remember next time
-    let (a, w) = (app.clone(), ui.as_weak());
-    ui.on_pomo_start(move || {
-        let ui = w.unwrap();
-        {
-            let mut st = a.borrow_mut();
-            st.pomo.start(Instant::now());
-            let (f, b) = (st.pomo.minutes(Mode::Focus), st.pomo.minutes(Mode::Break));
-            st.board.settings.focus_min = f;
-            st.board.settings.break_min = b;
-        }
-        persist(&a, &ui);
-        push(&a, &ui);
-    });
+    ui.on_pomo_start(start_with(app, ui, |p, now| p.start(now)));
 
     let (a, w) = (app.clone(), ui.as_weak());
     ui.on_pomo_select(move |i| {
@@ -175,6 +184,22 @@ pub fn wire(ui: &AppWindow, app: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_start_remembers_the_duration_it_ran() {
+        let p = std::env::temp_dir().join("todo-widget-test-never-written.json");
+        let mut app = crate::App::new(crate::model::Board::sample(), crate::store::Saver::new(p, false));
+        let t0 = Instant::now();
+        app.pomo = Pomo::new(1, 10);
+        app.pomo.select(Mode::Break, t0);
+        app.pomo.preset(15);
+        app.pomo.select(Mode::Focus, t0);
+        app.pomo.start(t0);
+        app.pomo.tick(t0 + Duration::from_secs(60));
+        app.pomo.start_next(t0 + Duration::from_secs(61));
+        remember_durations(&mut app);
+        assert_eq!((app.board.settings.focus_min, app.board.settings.break_min), (1, 15));
+    }
 
     #[test]
     fn pulse_flips_every_half_second_only_while_done() {

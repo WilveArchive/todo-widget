@@ -148,7 +148,7 @@ impl Pomo {
     pub fn start(&mut self, now: Instant) {
         let m = self.active;
         if !self.idle(m) { return; }
-        self.clock_mut(m.other()).pause(now);
+        self.settle_other(m, now);
         *self.clock_mut(m) = Clock::ready(self.minutes(m));
         self.clock_mut(m).run(now);
     }
@@ -161,8 +161,16 @@ impl Pomo {
     pub fn resume(&mut self, now: Instant) {
         let m = self.active;
         if self.phase(m) != Phase::Paused { return; }
-        self.clock_mut(m.other()).pause(now);
+        self.settle_other(m, now);
         self.clock_mut(m).run(now);
+    }
+
+    /// Before `m` runs: the other clock is paused if running, and a time-up it shows ends (the
+    /// user chose what comes next, so its strip must not offer it again).
+    fn settle_other(&mut self, m: Mode, now: Instant) {
+        let o = m.other();
+        if self.phase(o) == Phase::Done { *self.clock_mut(o) = Clock::ready(self.minutes(o)); }
+        self.clock_mut(o).pause(now);
     }
 
     /// Advance time. Returns the mode whose time just ran out (once). A mode Done for
@@ -594,6 +602,30 @@ mod tests {
         p.start(t0 + s(65));
         assert_eq!(p.phase(Mode::Focus), Phase::Running);
         assert_eq!(p.left_secs(Mode::Focus, t0 + s(65)), 60);
+    }
+
+    #[test]
+    fn starting_from_the_panel_ends_time_up() {
+        // Focus ran out with the panel open; the user starts Break there instead of on the strip
+        let t0 = Instant::now();
+        let mut p = focus_done(t0);
+        p.select(Mode::Break, t0 + s(62));
+        p.start(t0 + s(62));
+        assert_eq!(p.phase(Mode::Focus), Phase::Ready);
+        assert_eq!(p.done_for(t0 + s(63)), None);
+        // a stray strip Start must not restart the break that already runs
+        p.start_next(t0 + s(70));
+        assert_eq!(p.left_secs(Mode::Break, t0 + s(70)), 600 - 8);
+    }
+
+    #[test]
+    fn resuming_ends_time_up() {
+        let t0 = Instant::now();
+        let (mut p, end) = break_done_with_focus_paused(t0);
+        p.select(Mode::Focus, end + s(1));
+        p.resume(end + s(1));
+        assert_eq!(p.phase(Mode::Break), Phase::Ready);
+        assert_eq!(p.done_for(end + s(2)), None);
     }
 
     #[test]
