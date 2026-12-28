@@ -2,7 +2,7 @@
 //! and pushing the current state into Slint properties.
 
 use crate::pomo::{self, Mode, Phase, Pomo, DONE_FOR};
-use crate::{persist, win, AppWindow, Shared};
+use crate::{persist, retab, tray, win, AppWindow, Shared};
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::time::{Duration, Instant};
 
@@ -61,11 +61,14 @@ pub fn push(app: &Shared, ui: &AppWindow) {
         ui.set_pomo_progress(p.progress(m, now));
         let b = p.badge(now);
         ui.set_pill_shown(b.is_some());
+        ui.set_tab_timer(b.is_some());
         if let Some(b) = b {
             ui.set_pill_mode(mode_i(b.mode));
             ui.set_pill_phase(phase_i(b.phase));
             ui.set_pill_secs(b.left_s as i32);
+            ui.set_tab_progress(p.progress(b.mode, now));
         }
+        tray::set_tooltip(&pomo::tooltip(b));
         let done = [Mode::Focus, Mode::Break].into_iter().find(|m| p.phase(*m) == Phase::Done);
         let since = p.done_for(now);
         ui.set_pulse(pulse_at(since.is_some(), since.unwrap_or_default()));
@@ -78,8 +81,10 @@ pub fn push(app: &Shared, ui: &AppWindow) {
             ui.set_strip_title(title.into());
             ui.set_strip_sub(sub.into());
         }
-        p.needs_tick()
+        (p.needs_tick(), b.is_some())
     };
+    let (needs, timer) = needs;
+    retab(app, ui, timer);
     TICK.with(|t| {
         if needs && !t.running() {
             let (a, w) = (app.clone(), ui.as_weak());

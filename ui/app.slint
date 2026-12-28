@@ -8,7 +8,7 @@ import "../fonts/Geist-Bold.ttf";
 
 import { RowData, Theme, Ease } from "theme.slint";
 import { IconButton, SettingsPanel } from "settings.slint";
-import { PomoPanel, PomoPill, PomoStrip } from "pomo.slint";
+import { PomoPanel, PomoPill, PomoStrip, Digits, Pomo } from "pomo.slint";
 import { GripDots, Radio, TaskRow, SectionHeader, DoneLabel, AddRow, NewSectionRow, NoteRow } from "rows.slint";
 export { Theme } from "theme.slint";
 
@@ -97,7 +97,9 @@ export component AppWindow inherits Window {
     in property <int> pill-mode;
     in property <int> pill-phase;
     in property <int> pill-secs;
-    in property <bool> pulse;          // time up: tint on/off (500 ms), see pomo_ui::pulse_at
+    in property <bool> pulse;
+    in property <bool> tab-timer;      // edge tab shows the time (same clock as the capsule: pill-*)
+    in property <float> tab-progress;          // time up: tint on/off (500 ms), see pomo_ui::pulse_at
     in property <bool> strip-shown;
     in property <int> strip-mode;      // mode that ran out
     in property <string> strip-title;
@@ -139,19 +141,34 @@ export component AppWindow inherits Window {
 
     // ---- edge tab (while hidden): dark box + accent line, flush against the screen edge.
     // Click = reveal; press and drag = slide the tab up/down along the edge.
-    if root.tab-mode: Rectangle {
+    if root.tab-mode: tabr := Rectangle {
         property <bool> dragged;
-        property <length> w: tta.has-hover ? 17px : 14px;
+        property <length> w: root.tab-timer ? (tta.has-hover ? 23px : 20px) : (tta.has-hover ? 17px : 14px);
+        property <color> tint: root.pill-mode == 1 ? Pomo.brk : Theme.accent;
+        // time up: the tab breathes like the capsule (digits stay white)
+        property <bool> lit: root.tab-timer && root.pill-phase == 3 && root.pulse;
         animate w { duration: 200ms; easing: Ease.out; }
         x: root.tab-left ? 0px : parent.width - self.w;
         width: self.w;
-        background: #2b2f38;
-        border-width: 1px; border-color: #ffffff26;
+        background: self.lit ? self.tint.with-alpha(0.3) : #2b2f38;
+        border-width: 1px; border-color: self.lit ? self.tint.with-alpha(0.6) : #ffffff26;
+        animate background, border-color { duration: 500ms; easing: ease-in-out; }
         border-top-left-radius: root.tab-left ? 0px : 7px;
         border-bottom-left-radius: root.tab-left ? 0px : 7px;
         border-top-right-radius: root.tab-left ? 7px : 0px;
         border-bottom-right-radius: root.tab-left ? 7px : 0px;
-        Rectangle {
+        if root.tab-timer: Digits {
+            x: (parent.width - self.width) / 2; y: 8px;
+            secs: root.pill-secs; size: 11px; vertical: true; ink: #f5f8fc;
+            opacity: root.pill-phase == 2 ? 0.55 : 1;
+        }
+        if root.tab-timer: Rectangle {
+            x: (parent.width - 3px) / 2; y: parent.height - 38px; width: 3px; height: 30px;
+            border-radius: 1.5px; background: #ffffff26; clip: true;
+            opacity: root.pill-phase == 2 ? 0.55 : 1;
+            Rectangle { y: parent.height - self.height; height: parent.height * root.tab-progress; background: tabr.tint; }
+        }
+        if !root.tab-timer: Rectangle {
             width: 3px; height: tta.has-hover ? 52px : 44px;
             animate height { duration: 200ms; easing: Ease.out; }
             x: (parent.width - 3px) / 2; y: (parent.height - self.height) / 2;

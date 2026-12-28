@@ -224,6 +224,12 @@ mod tests {
     }
 
     #[test]
+    fn tab_is_tall_only_with_a_timer() {
+        assert_eq!(tab_size(false), (18.0, 84.0));
+        assert_eq!(tab_size(true), (24.0, 118.0));
+    }
+
+    #[test]
     fn show_request_never_hides() {
         assert_eq!(show_request(false, false), Show::Raise);
         assert_eq!(show_request(true, false), Show::FromTray);
@@ -774,9 +780,11 @@ fn wire_window(ui: &AppWindow, app: &Shared) {
     });
 }
 
-// window width for the edge tab: 14 px tab + room to widen to 17 px on hover
-const TAB_W: f32 = 18.0;
-const TAB_H: f32 = 84.0;
+/// Edge tab window size (logical px). Off: 14 px tab + room to widen to 17 px on hover.
+/// With a timer: 20 px wide (23 on hover), tall enough for the stacked time and its bar.
+fn tab_size(timer: bool) -> (f32, f32) {
+    if timer { (24.0, 118.0) } else { (18.0, 84.0) }
+}
 
 /// Off-screen x just beyond `side` for a window `w` px wide.
 fn offscreen_x(side: win::Side, area: win::Area, w: i32) -> i32 {
@@ -785,9 +793,10 @@ fn offscreen_x(side: win::Side, area: win::Area, w: i32) -> i32 {
 
 /// Switch the window into edge-tab form (small, no glass) and return (start x, end x, y) for the
 /// tab, given where the widget was (`pos`).
-fn enter_tab(ui: &AppWindow, side: win::Side, pos: PhysicalPosition, area: win::Area) -> (i32, i32, i32) {
+fn enter_tab(ui: &AppWindow, side: win::Side, pos: PhysicalPosition, area: win::Area, timer: bool) -> (i32, i32, i32) {
     let s = ui.window().scale_factor();
-    let (tw, th) = ((TAB_W * s) as i32, (TAB_H * s) as i32);
+    let (tw, th) = tab_size(timer);
+    let (tw, th) = ((tw * s) as i32, (th * s) as i32);
     ui.set_tab_left(side == win::Side::Left);
     ui.set_tab_mode(true);
     win::set_glass(ui, false);
@@ -799,12 +808,32 @@ fn enter_tab(ui: &AppWindow, side: win::Side, pos: PhysicalPosition, area: win::
     }
 }
 
+/// The timer appeared or went while the widget sits as the edge tab (time-up ended after 30 s):
+/// resize the tab in place, still flush on its edge and centred where it was. No slide.
+fn retab(app: &Shared, ui: &AppWindow, timer: bool) {
+    let side = {
+        let st = app.borrow();
+        if st.moving { return; }
+        match st.hidden { Some(h) => h.side, None => return }
+    };
+    let s = ui.window().scale_factor();
+    let (tw, th) = tab_size(timer);
+    let (w, h) = ((tw * s) as i32, (th * s) as i32);
+    let (cur, sz) = (ui.window().position(), ui.window().size());
+    if sz.width as i32 == w && sz.height as i32 == h { return; }
+    let area = win::work_area(ui);
+    let y = (cur.y + (sz.height as i32 - h) / 2).clamp(area.1, area.3 - h);
+    let x = match side { win::Side::Left => area.0, win::Side::Right => area.2 - w };
+    ui.window().set_size(PhysicalSize::new(w as u32, h as u32));
+    ui.window().set_position(PhysicalPosition::new(x, y));
+}
+
 /// Launch with the widget saved as hidden: appear directly as the edge tab, no slide.
 fn start_as_tab(app: &Shared, ui: &AppWindow, side: win::Side) {
     let (pos, size) = (ui.window().position(), ui.window().size());
     let area = win::work_area(ui);
     app.borrow_mut().hidden = Some(Hidden { side, pos, size });
-    let (_, ex, ty) = enter_tab(ui, side, pos, area);
+    let (_, ex, ty) = enter_tab(ui, side, pos, area, false); // a timer never survives a restart
     ui.window().set_position(PhysicalPosition::new(ex, ty));
 }
 
@@ -847,7 +876,8 @@ fn wire_hide(ui: &AppWindow, app: &Shared) {
         let (a2, w2) = (a.clone(), w.clone());
         win::animate_window(w.clone(), pos, out, 380, win::ease_in, Box::new(move || {
             let Some(ui) = w2.upgrade() else { return };
-            let (sx, ex, ty) = enter_tab(&ui, side, pos, area);
+            let timer = a2.borrow().pomo.badge(std::time::Instant::now()).is_some();
+            let (sx, ex, ty) = enter_tab(&ui, side, pos, area, timer);
             let (a3, w3) = (a2.clone(), w2.clone());
             win::animate_window(w2.clone(), PhysicalPosition::new(sx, ty), PhysicalPosition::new(ex, ty), 250, win::ease_out,
                 Box::new(move || {

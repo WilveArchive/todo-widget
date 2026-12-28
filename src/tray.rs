@@ -13,7 +13,7 @@ use tray_icon::{
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_NAME: &str = "TodoWidget";
 
-struct Tray { _icon: TrayIcon, autostart: CheckMenuItem }
+struct Tray { icon: TrayIcon, autostart: CheckMenuItem, tip: String }
 
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
@@ -74,11 +74,23 @@ pub fn install(app: &Shared, ui: &AppWindow) -> bool {
     else { return false };
 
     CTX.with(|c| *c.borrow_mut() = Some((app.clone(), ui.as_weak())));
-    TRAY.with(|t| *t.borrow_mut() = Some(Tray { _icon: tray, autostart }));
+    TRAY.with(|t| *t.borrow_mut() = Some(Tray { icon: tray, autostart, tip: "To-do List".into() }));
     // handlers may be called from inside the Win32 message pump: hop onto the Slint loop
     TrayIconEvent::set_event_handler(Some(|e| { let _ = slint::invoke_from_event_loop(move || on_tray(e)); }));
     MenuEvent::set_event_handler(Some(|e| { let _ = slint::invoke_from_event_loop(move || on_menu(e)); }));
     true
+}
+
+fn tooltip_changed(last: &str, next: &str) -> bool { last != next }
+
+/// Hover text of the icon (the Pomodoro time); Windows is only asked when the text changed.
+pub fn set_tooltip(text: &str) {
+    TRAY.with(|t| {
+        let mut t = t.borrow_mut();
+        let Some(t) = t.as_mut() else { return };
+        if !tooltip_changed(&t.tip, text) { return; }
+        if t.icon.set_tooltip(Some(text)).is_ok() { t.tip = text.to_string(); }
+    });
 }
 
 /// Take the icon out of the tray (on quit), so no dead icon lingers.
@@ -126,6 +138,13 @@ mod tests {
         assert!(follows_exe(Path::new("C:\\x\\Todo-Widget.EXE")));
         assert!(!follows_exe(Path::new("C:\\Temp\\dbg.exe")));       // a test copy
         assert!(!follows_exe(Path::new("C:\\Temp\\todo-widget-2.exe")));
+    }
+
+    #[test]
+    fn tooltip_only_set_when_changed() {
+        assert!(!tooltip_changed("To-do List · Focus 24:59", "To-do List · Focus 24:59"));
+        assert!(tooltip_changed("To-do List · Focus 24:59", "To-do List · Focus 24:58"));
+        assert!(tooltip_changed("To-do List", "To-do List · Break 08:21"));
     }
 
     #[test]
