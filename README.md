@@ -48,7 +48,7 @@ Timer fokus kecil dengan dua mode: **Focus** dan **Break**. Teks timernya berbah
 - **Start** memulai timer, **Pause** / **Resume** menjeda dan melanjutkan, **Reset** mengembalikan ke durasi awal. Durasi terakhir yang kamu pakai diingat.
 - Pindah ke mode lain saat timer berjalan akan **menjeda** timer itu. Sisa waktunya tidak hilang.
 - Sisa waktu tampil di sebelah judul. Saat widget disembunyikan ke tepi layar, waktunya tampil tegak di tab. Saat widget di tray, waktunya ada di tooltip ikon tray.
-- Saat waktu habis, terdengar bunyi notifikasi Windows sekali, waktu berkedip, dan muncul tawaran untuk lanjut ke mode berikutnya (**Start** atau **✕**). Semua itu hilang sendiri setelah 30 detik. Break tidak pernah mulai sendiri.
+- Saat waktu habis, terdengar bunyi alarm Windows dua kali (berhenti begitu kamu menekan **Start** atau **✕**), waktu berkedip, dan muncul tawaran untuk lanjut ke mode berikutnya (**Start** atau **✕**). Semua itu hilang sendiri setelah 30 detik. Break tidak pernah mulai sendiri.
 - Menutup aplikasi (**Keluar**) menghentikan timer.
 
 ## Tray

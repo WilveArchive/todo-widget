@@ -209,16 +209,37 @@ pub fn single_instance(name: &str) -> Option<InstanceGuard> {
 
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 
-/// Pomodoro time-up: the Windows notification sound, once, without blocking. If that sound is
-/// not set up, the asterisk sound, falling back to the default beep.
+/// The time-up sound, built once: Windows' own Alarm02 (read from %WINDIR%\Media, not shipped
+/// with the app) a little louder (×1.6, its peak is ~25%), played twice. None if it is missing.
+fn chime() -> Option<&'static [u8]> {
+    static CHIME: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    CHIME.get_or_init(|| {
+        let dir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+        let wav = std::fs::read(std::path::Path::new(&dir).join("Media").join("Alarm02.wav")).ok()?;
+        crate::chime::louder_repeated(&wav, 1.6, 2, 400)
+    }).as_deref()
+}
+
+/// Pomodoro time-up: the alarm above, without blocking. Without it, the Windows notification
+/// sound, then the asterisk sound, then the default beep.
 pub fn notify_sound() {
-    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
     let hmod = std::ptr::null_mut();
     unsafe {
+        // SND_MEMORY reads the buffer while it plays: it lives in a static, so it outlives the sound
+        if let Some(buf) = chime() {
+            if PlaySoundW(buf.as_ptr().cast(), hmod, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) != 0 { return; }
+        }
         if PlaySoundW(wide("SystemNotification").as_ptr(), hmod, SND_ALIAS | SND_ASYNC | SND_NODEFAULT) == 0 {
             PlaySoundW(wide("SystemAsterisk").as_ptr(), hmod, SND_ALIAS | SND_ASYNC);
         }
     }
+}
+
+/// Cut the time-up sound short: the user has answered it.
+pub fn stop_sound() {
+    use windows_sys::Win32::Media::Audio::PlaySoundW;
+    unsafe { PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0); }
 }
 
 /// String value `name` under HKEY_CURRENT_USER\`key`, if present.

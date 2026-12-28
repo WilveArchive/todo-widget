@@ -111,6 +111,7 @@ fn start_with(app: &Shared, ui: &AppWindow, f: fn(&mut Pomo, Instant)) -> impl F
     let (a, w) = (app.clone(), ui.as_weak());
     move || {
         let Some(ui) = w.upgrade() else { return };
+        win::stop_sound();
         {
             let mut st = a.borrow_mut();
             f(&mut st.pomo, Instant::now());
@@ -135,7 +136,7 @@ pub fn wire(ui: &AppWindow, app: &Shared) {
     ui.on_pomo_resume(act(app, ui, |p, now| p.resume(now)));
     ui.on_pomo_reset(act(app, ui, |p, _| p.reset()));
     ui.on_strip_start(start_with(app, ui, |p, now| p.start_next(now)));
-    ui.on_strip_close(act(app, ui, |p, _| p.dismiss()));
+    ui.on_strip_close(act(app, ui, |p, _| { win::stop_sound(); p.dismiss(); }));
 
     // Start: the duration used is the one to remember next time
     ui.on_pomo_start(start_with(app, ui, |p, now| p.start(now)));
@@ -174,6 +175,7 @@ pub fn wire(ui: &AppWindow, app: &Shared) {
     ui.on_pomo_toggle(move || {
         let ui = w.unwrap();
         let done = has_done(&a.borrow().pomo);
+        if done { win::stop_sound(); }
         let (settings, pomo) = if done {
             a.borrow_mut().pomo.open_panel();
             (false, true)

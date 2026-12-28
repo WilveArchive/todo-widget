@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod chime;
 mod export;
 mod layout;
 mod model;
