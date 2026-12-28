@@ -99,7 +99,7 @@ export component AppWindow inherits Window {
     in property <int> pill-secs;
     in property <bool> pulse;
     in property <bool> tab-timer;      // edge tab shows the time (same clock as the capsule: pill-*)
-    in property <float> tab-progress;          // time up: tint on/off (500 ms), see pomo_ui::pulse_at
+    in property <float> tab-progress;  // share of the countdown used, 0..1; the tab bar shows what is left
     in property <bool> strip-shown;
     in property <int> strip-mode;      // mode that ran out
     in property <string> strip-title;
@@ -166,7 +166,7 @@ export component AppWindow inherits Window {
             x: (parent.width - 3px) / 2; y: parent.height - 38px; width: 3px; height: 30px;
             border-radius: 1.5px; background: #ffffff26; clip: true;
             opacity: root.pill-phase == 2 ? 0.55 : 1;
-            Rectangle { y: parent.height - self.height; height: parent.height * root.tab-progress; background: tabr.tint; }
+            Rectangle { y: parent.height - self.height; height: parent.height * (1 - root.tab-progress); background: tabr.tint; }
         }
         if !root.tab-timer: Rectangle {
             width: 3px; height: tta.has-hover ? 52px : 44px;
