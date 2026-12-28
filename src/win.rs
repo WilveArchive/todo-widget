@@ -209,13 +209,14 @@ pub fn single_instance(name: &str) -> Option<InstanceGuard> {
 
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 
-/// The time-up sound, built once: Windows' own Alarm02 (read from %WINDIR%\Media, not shipped
-/// with the app) a little louder (×1.6, its peak is ~25%), played twice. None if it is missing.
+/// The time-up sound, built once: Windows' own "Notify System Generic" (read from
+/// %WINDIR%\Media, not shipped with the app) a little louder (×1.6, its peak is ~32%),
+/// played twice. None if it is missing.
 fn chime() -> Option<&'static [u8]> {
     static CHIME: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     CHIME.get_or_init(|| {
         let dir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
-        let wav = std::fs::read(std::path::Path::new(&dir).join("Media").join("Alarm02.wav")).ok()?;
+        let wav = std::fs::read(std::path::Path::new(&dir).join("Media").join("Windows Notify System Generic.wav")).ok()?;
         crate::chime::louder_repeated(&wav, 1.6, 2, 400)
     }).as_deref()
 }

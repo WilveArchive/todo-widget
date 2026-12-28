@@ -265,7 +265,8 @@ export component PomoPanel inherits Rectangle {
     if root.phase != 0: Rectangle {
         x: 14px; y: 109px; width: parent.width - 28px; height: 3px; border-radius: 1.5px;
         background: Theme.chip; clip: true;
-        Rectangle { x: 0; width: parent.width * root.progress; background: root.tint; }
+        // what is left, draining to grey like the edge tab
+        Rectangle { x: 0; width: parent.width * (1 - root.progress); background: root.tint; }
     }
     PanelButton {
         x: 14px; y: 134px; width: (parent.width - 36px) / 2;
