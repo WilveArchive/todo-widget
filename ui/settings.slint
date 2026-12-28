@@ -23,6 +23,7 @@ export component Segmented inherits Rectangle {
     height: 28px; border-radius: 8px; background: Theme.segbg;
     pill := Rectangle {
         y: 2px; height: parent.height - 4px;
+        visible: selected >= 0;   // -1: no item picked (a duration no preset matches)
         width: (parent.width - 4px) / items.length;
         x: 2px + self.width * selected;
         animate x { duration: 320ms; easing: Ease.out; }

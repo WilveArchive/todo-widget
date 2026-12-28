@@ -8,6 +8,7 @@ import "../fonts/Geist-Bold.ttf";
 
 import { RowData, Theme, Ease } from "theme.slint";
 import { IconButton, SettingsPanel } from "settings.slint";
+import { PomoPanel, PomoPill } from "pomo.slint";
 import { GripDots, Radio, TaskRow, SectionHeader, DoneLabel, AddRow, NewSectionRow, NoteRow } from "rows.slint";
 export { Theme } from "theme.slint";
 
@@ -18,7 +19,7 @@ export component AppWindow inherits Window {
     title: "To-do List";
     preferred-width: 320px;
     preferred-height: 460px;
-    min-width: tab-mode ? 10px : 240px;
+    min-width: tab-mode ? 10px : 280px;
     min-height: tab-mode ? 10px : 170px;
     default-font-family: "Geist";
 
@@ -84,7 +85,27 @@ export component AppWindow inherits Window {
     callback task-height(int, length);   // task id, height its wrapping editor wants (0 = done)
 
     in-out property <bool> settings-open;
-    property <bool> tools-shown: hov.has-hover || root.editing || root.settings-open;
+    callback settings-toggle();   // Rust decides: the timer panel and Settings close each other
+    // ---- Pomodoro (see src/pomo_ui.rs): mode 0 Focus / 1 Break; phase 0 Ready 1 Running 2 Paused 3 Done
+    in-out property <bool> pomo-open;
+    in property <int> pomo-mode;
+    in property <int> pomo-phase;
+    in property <int> pomo-secs;
+    in property <int> pomo-min;
+    in property <float> pomo-progress;
+    in property <bool> pill-shown;
+    in property <int> pill-mode;
+    in property <int> pill-phase;
+    in property <int> pill-secs;
+    callback pomo-toggle();
+    callback pomo-select(int);
+    callback pomo-preset(int);
+    callback pomo-nudge(int);
+    callback pomo-start();
+    callback pomo-pause();
+    callback pomo-resume();
+    callback pomo-reset();
+    property <bool> tools-shown: hov.has-hover || root.editing || root.settings-open || root.pomo-open;
     in property <int> st-style;
     in property <int> st-font;
     in property <int> st-accent;
@@ -167,9 +188,15 @@ export component AppWindow inherits Window {
             x: 16px; y: 20px; width: 8px; height: 8px; border-radius: 4px; background: Theme.accent;
             drop-shadow-blur: 8px; drop-shadow-color: Theme.accent;
         }
-        Text {
+        title := Text {
             x: 32px; y: 0; height: 48px; text: "To-do List"; color: Theme.ink;
             font-size: 14px; font-weight: 650; vertical-alignment: center;
+        }
+        // running / paused / time-up timer: capsule right after the title (click = timer panel)
+        if root.pill-shown: PomoPill {
+            x: 32px + title.preferred-width + 8px; y: 13px;
+            mode: root.pill-mode; phase: root.pill-phase; secs: root.pill-secs;
+            clicked => { root.pomo-toggle(); }
         }
         // "–" hides to the tray; yellow circle only when hovered (macOS minimize)
         // click area stays 22 px; the circle drawn inside is 18 px, always the default title yellow
@@ -204,7 +231,16 @@ export component AppWindow inherits Window {
             }
             hta := TouchArea { mouse-cursor: pointer; clicked => { root.hide-to-edge(); } }
         }
-        // edit + settings fade in while the pointer is over the card (or while they are active)
+        // edit + settings (+ timer while no capsule) fade in while the pointer is over the card
+        IconButton {
+            x: parent.width - 134px; y: 10px;
+            opacity: root.tools-shown && !root.pill-shown ? 1 : 0;
+            animate opacity { duration: 200ms; easing: Ease.out; }
+            visible: self.opacity > 0.01;
+            icon: "M 8 3.8 A 5.2 5.2 0 1 1 8 14.2 A 5.2 5.2 0 1 1 8 3.8 M 8 6.3 L 8 9 L 10 10.3 M 6.5 2.2 L 9.5 2.2";
+            on: root.pomo-open;
+            clicked => { root.pomo-toggle(); }
+        }
         IconButton {
             x: parent.width - 104px; y: 10px;
             opacity: root.tools-shown ? 1 : 0;
@@ -221,7 +257,7 @@ export component AppWindow inherits Window {
             visible: self.opacity > 0.01;
             icon: "M 2.5 5 L 8.5 5 M 11.5 5 L 13.5 5 M 2.5 11 L 4.5 11 M 7.5 11 L 13.5 11 M 10 3.4 A 1.6 1.6 0 1 1 10 6.6 A 1.6 1.6 0 1 1 10 3.4 M 6 9.4 A 1.6 1.6 0 1 1 6 12.6 A 1.6 1.6 0 1 1 6 9.4";
             on: root.settings-open;
-            clicked => { root.settings-open = !root.settings-open; }
+            clicked => { root.settings-toggle(); }
         }
         Rectangle { x: 14px; y: 48px; width: parent.width - 28px; height: 1px; background: Theme.line; }
 
@@ -240,9 +276,25 @@ export component AppWindow inherits Window {
             export-clicked => { root.export-md(); }
         }
 
+        // ---- Pomodoro timer panel (slides open under the header / settings) ----
+        pp := PomoPanel {
+            y: 49px + sp.height; width: parent.width;
+            height: root.pomo-open ? self.full-height : 0px;
+            animate height { duration: root.pomo-open ? 340ms : 220ms; easing: Ease.out; }
+            mode: root.pomo-mode; phase: root.pomo-phase; secs: root.pomo-secs;
+            minutes: root.pomo-min; progress: root.pomo-progress;
+            select(i) => { root.pomo-select(i); }
+            preset(m) => { root.pomo-preset(m); }
+            nudge(d) => { root.pomo-nudge(d); }
+            start => { root.pomo-start(); }
+            pause => { root.pomo-pause(); }
+            resume => { root.pomo-resume(); }
+            reset => { root.pomo-reset(); }
+        }
+
         // ---- list ----
         wheel := TouchArea {
-            y: 49px + sp.height; height: parent.height - 49px - sp.height;
+            y: 49px + sp.height + pp.height; height: parent.height - 49px - sp.height - pp.height;
             scroll-event(e) => {
                 root.tip-clear();
                 flick.content-y = max(min(0px, flick.height - flick.content-height), min(0px, flick.content-y + e.delta-y));

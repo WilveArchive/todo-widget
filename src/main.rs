@@ -4,6 +4,7 @@ mod export;
 mod layout;
 mod model;
 mod pomo;
+mod pomo_ui;
 mod slots;
 mod store;
 mod tray;
@@ -41,6 +42,8 @@ struct App {
     /// The tray icon exists; without it "–" quits instead of hiding.
     tray_ok: bool,
     saver: Saver,
+    /// Focus / Break clocks (never saved; only their durations are, in `board.settings`).
+    pomo: pomo::Pomo,
 }
 
 /// What showing/hiding the widget should do, from where it is now.
@@ -93,6 +96,7 @@ type Shared = Rc<RefCell<App>>;
 
 impl App {
     fn new(board: Board, saver: Saver) -> App {
+        let pomo = pomo::Pomo::new(board.settings.focus_min, board.settings.break_min);
         App {
             board,
             slots: SlotMap::default(),
@@ -107,6 +111,7 @@ impl App {
             in_tray: false,
             tray_ok: false,
             saver,
+            pomo,
         }
     }
 
@@ -316,6 +321,7 @@ fn main() -> Result<(), slint::PlatformError> {
     wire_section_drag(&ui, &app);
     wire_window(&ui, &app);
     wire_hide(&ui, &app);
+    pomo_ui::wire(&ui, &app);
 
     if let Some(ws) = saved { restore_window(&ui, ws); }
     ui.show()?;
@@ -736,7 +742,7 @@ fn wire_window(ui: &AppWindow, app: &Shared) {
         let win = ui.window();
         let s = win.scale_factor();
         let sz = win.size();
-        let nw = (sz.width as f32 + dx * s).max(240.0 * s);
+        let nw = (sz.width as f32 + dx * s).max(280.0 * s);
         let nh = (sz.height as f32 + dy * s).max(170.0 * s);
         win.set_size(PhysicalSize::new(nw as u32, nh as u32));
         persist(&a, &ui);

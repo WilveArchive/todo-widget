@@ -1,0 +1,148 @@
+// Pomodoro: fixed-width digits, the header capsule and the timer panel.
+import { Theme, Ease } from "theme.slint";
+import { Segmented } from "settings.slint";
+
+export global Pomo {
+    out property <color> brk: #5ac8fa;       // Break: dot, bar, buttons
+    // Break: the big digits (on the light Classic panel a deeper blue, or they wash out)
+    out property <color> brk-big: Theme.style == 2 ? #1679a8 : #9fdcfb;
+}
+
+// "MM:SS" from seconds, each character in a fixed-width cell so the time never wobbles
+// (Geist digits are proportional). `vertical`: stacked M M ·· S S for the edge tab.
+export component Digits inherits Rectangle {
+    in property <int> secs;
+    in property <length> size: 12px;
+    in property <color> ink: Theme.fg;
+    in property <bool> vertical;
+    property <int> m: floor(root.secs / 60);
+    property <int> s: mod(root.secs, 60);
+    property <length> cw: root.size * 0.62;   // digit cell
+    property <length> cc: root.size * 0.35;   // colon cell
+    property <length> lh: root.size * 1.05;   // stacked line
+    property <length> ch: root.size * 0.6;    // stacked colon line
+    width: vertical ? cw : 4 * cw + cc;
+    height: vertical ? 4 * lh + ch : root.size * 1.3;
+    for d[i] in [floor(m / 10), mod(m, 10), floor(s / 10), mod(s, 10)]: Text {
+        x: vertical ? 0px : (i < 2 ? i * root.cw : 2 * root.cw + root.cc + (i - 2) * root.cw);
+        y: vertical ? (i < 2 ? i * root.lh : 2 * root.lh + root.ch + (i - 2) * root.lh) : 0px;
+        width: root.cw; height: vertical ? root.lh : root.height;
+        text: d; font-size: root.size; font-weight: 600; color: root.ink;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    Text {
+        x: vertical ? 0px : 2 * root.cw; y: vertical ? 2 * root.lh : 0px;
+        width: vertical ? root.cw : root.cc; height: vertical ? root.ch : root.height;
+        text: vertical ? "··" : ":"; font-size: vertical ? root.size * 0.8 : root.size;
+        font-weight: 600; color: root.ink; opacity: vertical ? 0.7 : 1;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+}
+
+// Header capsule beside the title. mode 0 Focus / 1 Break; phase 1 Running, 2 Paused, 3 Done.
+export component PomoPill inherits Rectangle {
+    in property <int> mode;
+    in property <int> phase;
+    in property <int> secs;
+    callback clicked();
+    property <color> tint: root.mode == 1 ? Pomo.brk : Theme.accent;
+    height: 22px; border-radius: 11px;
+    width: 8px + 6px + 5px + dg.width + 8px;
+    background: ta.has-hover ? Theme.chip2 : Theme.chip;
+    animate background { duration: 150ms; }
+    opacity: root.phase == 2 ? 0.55 : 1;
+    // dot: filled while running, a hollow ring while paused
+    Rectangle {
+        x: 8px; y: (parent.height - self.height) / 2;
+        width: root.phase == 2 ? 7px : 6px; height: self.width; border-radius: self.width / 2;
+        background: root.phase == 2 ? transparent : root.tint;
+        border-width: root.phase == 2 ? 1.5px : 0px; border-color: root.tint;
+    }
+    dg := Digits { x: 19px; y: (parent.height - self.height) / 2; secs: root.secs; size: 12px; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component RoundButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: 30px; height: 30px; border-radius: 15px;
+    background: ta.has-hover ? Theme.chip2 : Theme.chip;
+    animate background { duration: 150ms; }
+    Text { text: root.label; font-size: 18px; font-weight: 500; color: Theme.fg; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component PanelButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    in property <color> fill;
+    callback clicked();
+    height: 30px; border-radius: 8px;
+    background: root.primary ? (ta.pressed ? root.fill.darker(0.1) : root.fill) : (ta.has-hover ? Theme.chip : transparent);
+    border-width: root.primary ? 0px : 1px; border-color: Theme.line;
+    animate background { duration: 150ms; }
+    Text {
+        text: root.label; font-size: 12.5px; font-weight: 600;
+        color: root.primary ? #111111 : Theme.fg;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Timer panel (under the header). phase 0 Ready, 1 Running, 2 Paused.
+export component PomoPanel inherits Rectangle {
+    in property <int> mode;
+    in property <int> phase;
+    in property <int> secs;
+    in property <int> minutes;
+    in property <float> progress;
+    callback select(int);
+    callback preset(int);
+    callback nudge(int);
+    callback start();
+    callback pause();
+    callback resume();
+    callback reset();
+    out property <length> full-height: 176px;
+    property <color> tint: root.mode == 1 ? Pomo.brk : Theme.accent;
+    property <[int]> presets: root.mode == 1 ? [5, 10, 15] : [20, 40, 60];
+    clip: true;
+
+    Segmented {
+        x: 14px; y: 10px; width: parent.width - 28px;
+        items: ["Focus", "Break"]; selected: root.mode;
+        picked(i) => { root.select(i); }
+    }
+    RoundButton { x: parent.width / 2 - 98px; y: 55px; label: "−"; clicked => { root.nudge(-1); } }
+    Digits {
+        x: (parent.width - self.width) / 2; y: 70px - self.height / 2;
+        secs: root.secs; size: 34px;
+        ink: root.mode == 1 ? Pomo.brk-big : Theme.fg;
+        opacity: root.phase == 2 ? 0.55 : 1;
+    }
+    RoundButton { x: parent.width / 2 + 68px; y: 55px; label: "+"; clicked => { root.nudge(1); } }
+    if root.phase == 0: Segmented {
+        x: 14px; y: 98px; width: parent.width - 28px; height: 24px;
+        items: root.mode == 1 ? ["5 min", "10 min", "15 min"] : ["20 min", "40 min", "60 min"];
+        selected: root.minutes == root.presets[0] ? 0 : root.minutes == root.presets[1] ? 1 : root.minutes == root.presets[2] ? 2 : -1;
+        picked(i) => { root.preset(root.presets[i]); }
+    }
+    if root.phase != 0: Rectangle {
+        x: 14px; y: 109px; width: parent.width - 28px; height: 3px; border-radius: 1.5px;
+        background: Theme.chip; clip: true;
+        Rectangle { x: 0; width: parent.width * root.progress; background: root.tint; }
+    }
+    PanelButton {
+        x: 14px; y: 134px; width: (parent.width - 36px) / 2;
+        label: "Reset"; clicked => { root.reset(); }
+    }
+    PanelButton {
+        x: 22px + (parent.width - 36px) / 2; y: 134px; width: (parent.width - 36px) / 2;
+        primary: true; fill: root.tint;
+        label: root.phase == 1 ? "Pause" : root.phase == 2 ? "Resume" : "Start";
+        clicked => {
+            if (root.phase == 1) { root.pause(); } else if (root.phase == 2) { root.resume(); } else { root.start(); }
+        }
+    }
+    Rectangle { x: 14px; y: parent.height - 1px; width: parent.width - 28px; height: 1px; background: Theme.line; }
+}
