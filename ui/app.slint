@@ -110,6 +110,7 @@ export component AppWindow inherits Window {
     callback pomo-select(int);
     callback pomo-preset(int);
     callback pomo-nudge(int);
+    callback pomo-type(string) -> bool;   // digits typed in the panel; false = not a duration
     callback pomo-start();
     callback pomo-pause();
     callback pomo-resume();

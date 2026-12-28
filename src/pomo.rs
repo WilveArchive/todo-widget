@@ -115,6 +115,15 @@ impl Pomo {
         self.set_ready(m, min * 60);
     }
 
+    /// A duration typed in the panel: only while the shown mode is idle. Clamped; the clock goes
+    /// back to Ready. False (and nothing changes) while it runs or is paused.
+    pub fn set_duration(&mut self, s: u32) -> bool {
+        let m = self.active;
+        if !self.idle(m) { return false; }
+        self.set_ready(m, s);
+        true
+    }
+
     /// − / + by `delta_min` minutes. Ready: the duration, its seconds kept. Running/Paused: only
     /// what is left,
     /// never under 1:00 and never over the mode's limit.
@@ -293,6 +302,31 @@ pub fn tooltip(b: Option<Badge>) -> String {
 /// "M:SS" with no leading zero on the minutes, as typed: "7:30", "25:30".
 pub fn short_clock(s: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// What was typed in the panel's digits, in seconds: "25" is minutes, "25:30" or "25.30" minutes
+/// and seconds, ":45" seconds. `Ok(None)` when blank (cancel); `Err` when it is not a duration.
+/// Not clamped: the caller clamps to the mode's limits.
+pub fn parse_duration(text: &str) -> Result<Option<u32>, ()> {
+    let t = text.trim();
+    if t.is_empty() { return Ok(None); }
+    let digits = |x: &str| x.bytes().all(|b| b.is_ascii_digit());
+    let (min, sec) = match t.split_once([':', '.']) {
+        Some((m, s)) => (m, Some(s)),
+        None => (t, None),
+    };
+    if min.len() > 3 || !digits(min) { return Err(()); }
+    let min_v: u32 = if min.is_empty() { 0 } else { min.parse().map_err(|_| ())? };
+    match sec {
+        None if min.is_empty() => Err(()),
+        None => Ok(Some(min_v * 60)),
+        Some(s) => {
+            if s.len() != 2 || !digits(s) { return Err(()); }
+            let sec_v: u32 = s.parse().map_err(|_| ())?;
+            if sec_v > 59 { return Err(()); }
+            Ok(Some(min_v * 60 + sec_v))
+        }
+    }
 }
 
 /// A duration as the strip says it: "10 min" when whole minutes, else "7:30".
@@ -668,5 +702,34 @@ mod tests {
         assert_eq!(strip_text(Mode::Focus, 600, None), t("Focus complete", "Take a 10 min break?"));
         assert_eq!(strip_text(Mode::Focus, 450, None), t("Focus complete", "Take a 7:30 break?"));
         assert_eq!(strip_text(Mode::Break, 1530, None), t("Break over", "Back to focus for 25:30?"));
+    }
+
+    #[test]
+    fn parse_duration_accepts_minutes_and_mm_ss() {
+        assert_eq!(parse_duration("25"), Ok(Some(1500)));
+        assert_eq!(parse_duration(" 25:30 "), Ok(Some(1530)));
+        assert_eq!(parse_duration("25.30"), Ok(Some(1530)));
+        assert_eq!(parse_duration(":45"), Ok(Some(45)));
+        assert_eq!(parse_duration("0"), Ok(Some(0)));
+        assert_eq!(parse_duration(""), Ok(None));
+        assert_eq!(parse_duration("   "), Ok(None));
+    }
+
+    #[test]
+    fn parse_duration_rejects_bad_text() {
+        for bad in ["25:5", "25:75", "1:2:3", "abc", ":", "2a", "1000", "25:", "-5", "+5", "1.2.3"] {
+            assert_eq!(parse_duration(bad), Err(()), "{bad}");
+        }
+    }
+
+    #[test]
+    fn typed_duration_is_clamped_and_only_set_while_idle() {
+        let t0 = Instant::now();
+        let mut p = Pomo::new(2400, 600);
+        assert!(p.set_duration(7200));  assert_eq!(p.duration(Mode::Focus), 5400);
+        assert!(p.set_duration(20));    assert_eq!(p.duration(Mode::Focus), 60);
+        assert!(p.set_duration(1530));  assert_eq!(p.left_secs(Mode::Focus, t0), 1530);
+        p.start(t0);
+        assert!(!p.set_duration(600));  assert_eq!(p.duration(Mode::Focus), 1530);
     }
 }
