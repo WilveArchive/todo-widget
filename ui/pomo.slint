@@ -94,6 +94,55 @@ component PanelButton inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+// One box of the typed time (minutes or seconds): two digits at most, the digits' own colour.
+// The box shows the mode's colour while it has the caret, faintly otherwise; red if invalid.
+component PartBox inherits Rectangle {
+    in property <color> ink;
+    in property <color> tint;
+    in property <bool> invalid;
+    in-out property <string> text <=> ti.text;
+    out property <bool> focused: ti.has-focus;
+    pure callback filter(string) -> string;
+    callback edited();
+    callback filled();       // the second digit was typed: go on to the next box
+    callback accepted();     // Enter
+    callback cancel();       // Esc
+    callback next();         // Tab, or → at the end
+    callback back();         // Shift+Tab, ← at the start, or Backspace when empty
+    callback focus-left();
+    public function take(all: bool) {
+        ti.focus();
+        if (all) { ti.select-all(); } else { ti.set-selection-offsets(ti.text.character-count, ti.text.character-count); }
+    }
+    public function drop() { ti.clear-focus(); }
+    border-radius: 8px; border-width: 1px;
+    background: root.invalid ? #ff69611f : root.tint.with-alpha(root.focused ? 0.12 : 0.05);
+    border-color: root.invalid ? #ff6961 : root.tint.with-alpha(root.focused ? 0.55 : 0);
+    ti := TextInput {
+        font-size: 34px; font-weight: 600; color: root.ink;
+        selection-background-color: root.invalid ? #ff696166 : root.tint.with-alpha(0.35);
+        selection-foreground-color: root.ink;
+        horizontal-alignment: center; vertical-alignment: center;
+        single-line: true;
+        edited => {
+            if (root.filter(self.text) != self.text) { self.text = root.filter(self.text); }
+            root.edited();
+            if (self.text.character-count == 2) { root.filled(); }
+        }
+        accepted => { root.accepted(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.cancel(); return accept; }
+            if (e.text == Key.Tab) { root.next(); return accept; }
+            if (e.text == Key.Backtab) { root.back(); return accept; }
+            if (e.text == Key.RightArrow && self.cursor-position-byte-offset >= self.text.character-count) { root.next(); return accept; }
+            if (e.text == Key.LeftArrow && self.cursor-position-byte-offset == 0 && self.anchor-position-byte-offset == 0) { root.back(); return accept; }
+            if (e.text == Key.Backspace && self.text == "") { root.back(); return accept; }
+            reject
+        }
+        changed has-focus => { if (!self.has-focus) { root.focus-left(); } }
+    }
+}
+
 // Timer panel (under the header). phase 0 Ready, 1 Running, 2 Paused.
 export component PomoPanel inherits Rectangle {
     in property <int> mode;
@@ -108,8 +157,9 @@ export component PomoPanel inherits Rectangle {
     callback pause();
     callback resume();
     callback reset();
-    // the digits as a text field (only while ready): true = applied or blank, false = not a duration
-    callback type-time(string) -> bool;
+    // the digits as two boxes, minutes : seconds (only while ready):
+    // true = applied or both blank, false = invalid (seconds over 59)
+    callback type-time(string, string) -> bool;
     pure callback filter(string) -> string;
     in-out property <bool> editing;   // set false from outside to cancel (panel closed, widget hidden)
     property <bool> invalid;
@@ -117,6 +167,8 @@ export component PomoPanel inherits Rectangle {
     property <color> tint: root.mode == 1 ? Pomo.brk : Theme.accent;
     property <color> ink: root.mode == 1 ? Pomo.brk-big : Theme.fg;
     property <[int]> presets: root.mode == 1 ? [5, 10, 15] : [20, 40, 60];
+    property <length> cw: 34px * 0.62;   // a digit cell of Digits at 34px
+    property <length> cc: 34px * 0.35;   // its colon cell
     clip: true;
 
     // Any button first settles the field: a duration is applied (so Start runs it), anything
@@ -124,10 +176,15 @@ export component PomoPanel inherits Rectangle {
     function settle() {
         if (!root.editing) { return; }
         root.editing = false;
-        root.type-time(fld.text);
+        root.type-time(mm.text, ss.text);
     }
+    function enter() {
+        if (root.type-time(mm.text, ss.text)) { root.editing = false; } else { root.invalid = true; ss.take(true); }
+    }
+    // focus moving between the two boxes is not leaving: only settle when neither has it
+    function left() { if (!mm.focused && !ss.focused) { root.settle(); } }
     changed editing => {
-        if (!self.editing) { self.invalid = false; fld.clear-focus(); }
+        if (!self.editing) { self.invalid = false; mm.drop(); ss.drop(); }
     }
     // a strip Start or a mode switch can take the shown clock out of ready: the field goes
     changed phase => { if (self.phase != 0) { self.editing = false; } }
@@ -159,41 +216,44 @@ export component PomoPanel inherits Rectangle {
         enabled: root.phase == 0 && !root.editing;
         mouse-cursor: self.enabled ? text : default;
         clicked => {
-            fld.text = (root.secs < 600 ? "0" : "") + floor(root.secs / 60) + ":" + (mod(root.secs, 60) < 10 ? "0" : "") + mod(root.secs, 60);
+            mm.text = (root.secs < 600 ? "0" : "") + floor(root.secs / 60);
+            ss.text = (mod(root.secs, 60) < 10 ? "0" : "") + mod(root.secs, 60);
             root.invalid = false;
             root.editing = true;
-            fld.focus();
-            fld.select-all();
+            // the box under the pointer: left of the colon is minutes
+            if (self.mouse-x < 8px + 2 * root.cw + root.cc / 2) { mm.take(true); } else { ss.take(true); }
         }
     }
-    // the field: the digits' own colour; box, ring and selection in the mode's colour (red if invalid)
-    Rectangle {
-        x: dg.x - 8px; y: dg.y; width: dg.width + 16px; height: dg.height;
-        border-radius: 8px; border-width: 1px;
-        background: root.invalid ? #ff69611f : root.tint.with-alpha(0.12);
-        border-color: root.invalid ? #ff6961 : root.tint.with-alpha(0.55);
+    // the two boxes, the colon fixed between them where the digits have it
+    mm := PartBox {
+        x: dg.x - 6px; y: dg.y; width: 2 * root.cw + 8px; height: dg.height;
+        visible: root.editing; ink: root.ink; tint: root.tint;
+        filter(t) => { return root.filter(t); }
+        edited => { root.invalid = false; }
+        filled => { ss.take(true); }
+        accepted => { root.enter(); }
+        cancel => { root.editing = false; }
+        next => { ss.take(true); }
+        back => { }
+        focus-left => { root.left(); }
+    }
+    Text {
+        x: dg.x + 2 * root.cw; y: dg.y; width: root.cc; height: dg.height;
         visible: root.editing;
-        fld := TextInput {
-            font-size: 34px; font-weight: 600; color: root.ink;
-            selection-background-color: root.tint.with-alpha(0.35);
-            selection-foreground-color: root.ink;
-            horizontal-alignment: center; vertical-alignment: center;
-            single-line: true;
-            enabled: root.editing;
-            edited => {
-                root.invalid = false;
-                if (root.filter(self.text) != self.text) { self.text = root.filter(self.text); }
-            }
-            accepted => {
-                if (root.type-time(self.text)) { root.editing = false; } else { root.invalid = true; }
-            }
-            key-pressed(e) => {
-                if (e.text == Key.Escape) { root.editing = false; return accept; }
-                reject
-            }
-            // clicking elsewhere: a duration is applied, anything else dropped
-            changed has-focus => { if (!self.has-focus) { root.settle(); } }
-        }
+        text: ":"; font-size: 34px; font-weight: 600; color: root.ink;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    ss := PartBox {
+        x: dg.x + 2 * root.cw + root.cc - 2px; y: dg.y; width: 2 * root.cw + 8px; height: dg.height;
+        visible: root.editing; ink: root.ink; tint: root.tint; invalid: root.invalid;
+        filter(t) => { return root.filter(t); }
+        edited => { root.invalid = false; }
+        filled => { }
+        accepted => { root.enter(); }
+        cancel => { root.editing = false; }
+        next => { }
+        back => { mm.take(false); }
+        focus-left => { root.left(); }
     }
     RoundButton { x: parent.width / 2 + 68px; y: 55px; label: "+"; clicked => { root.settle(); root.nudge(1); } }
     if root.phase == 0: Segmented {

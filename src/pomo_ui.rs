@@ -150,10 +150,10 @@ pub fn wire(ui: &AppWindow, app: &Shared) {
         a.borrow_mut().pomo.preset(min.max(0) as u32);
         push(&a, &w.unwrap());
     });
-    // digits typed in the panel: true closes the field (applied, or blank = cancel), false keeps it
-    // open as invalid. Not saved here: Start remembers the duration, as for presets and − / +.
+    // minutes and seconds typed in the panel: true closes the boxes (applied, or both blank =
+    // cancel), false keeps them open with the seconds marked invalid. Not saved here: Start remembers the duration, as for presets and − / +.
     let (a, w) = (app.clone(), ui.as_weak());
-    ui.on_pomo_type(move |text| match pomo::parse_duration(&text) {
+    ui.on_pomo_type(move |min, sec| match pomo::parse_parts(&min, &sec) {
         Ok(None) => true,
         Ok(Some(s)) => {
             a.borrow_mut().pomo.set_duration(s);
@@ -162,7 +162,7 @@ pub fn wire(ui: &AppWindow, app: &Shared) {
         }
         Err(()) => false,
     });
-    ui.on_pomo_filter(|text| pomo::filter_typed(&text).into());
+    ui.on_pomo_filter(|text| pomo::filter_part(&text).into());
     let (a, w) = (app.clone(), ui.as_weak());
     ui.on_pomo_nudge(move |d| {
         a.borrow_mut().pomo.nudge(d, Instant::now());

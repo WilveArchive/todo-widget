@@ -304,34 +304,24 @@ pub fn short_clock(s: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// What was typed in the panel's digits, in seconds: "25" is minutes, "25:30" or "25.30" minutes
-/// and seconds, ":45" seconds. `Ok(None)` when blank (cancel); `Err` when it is not a duration.
-/// Not clamped: the caller clamps to the mode's limits.
-pub fn parse_duration(text: &str) -> Result<Option<u32>, ()> {
-    let t = text.trim();
-    if t.is_empty() { return Ok(None); }
-    let digits = |x: &str| x.bytes().all(|b| b.is_ascii_digit());
-    let (min, sec) = match t.split_once([':', '.']) {
-        Some((m, s)) => (m, Some(s)),
-        None => (t, None),
+/// The panel's two boxes, minutes and seconds, in seconds: a blank box counts as 0, a single
+/// digit of seconds is that many seconds. `Ok(None)` when both are blank (cancel); `Err` when a
+/// box is not 0-2 digits or the seconds are over 59. Not clamped: the caller clamps.
+pub fn parse_parts(min: &str, sec: &str) -> Result<Option<u32>, ()> {
+    let (min, sec) = (min.trim(), sec.trim());
+    if min.is_empty() && sec.is_empty() { return Ok(None); }
+    let num = |x: &str| -> Result<u32, ()> {
+        if x.len() > 2 || !x.bytes().all(|b| b.is_ascii_digit()) { return Err(()); }
+        Ok(if x.is_empty() { 0 } else { x.parse().map_err(|_| ())? })
     };
-    if min.len() > 3 || !digits(min) { return Err(()); }
-    let min_v: u32 = if min.is_empty() { 0 } else { min.parse().map_err(|_| ())? };
-    match sec {
-        None if min.is_empty() => Err(()),
-        None => Ok(Some(min_v * 60)),
-        Some(s) => {
-            if s.len() != 2 || !digits(s) { return Err(()); }
-            let sec_v: u32 = s.parse().map_err(|_| ())?;
-            if sec_v > 59 { return Err(()); }
-            Ok(Some(min_v * 60 + sec_v))
-        }
-    }
+    let (m, s) = (num(min)?, num(sec)?);
+    if s > 59 { return Err(()); }
+    Ok(Some(m * 60 + s))
 }
 
-/// What the digits field keeps while typing: ASCII digits, ':' and '.', at most 6 of them.
-pub fn filter_typed(text: &str) -> String {
-    text.chars().filter(|c| c.is_ascii_digit() || *c == ':' || *c == '.').take(6).collect()
+/// What a box keeps while typing: ASCII digits, at most 2.
+pub fn filter_part(text: &str) -> String {
+    text.chars().filter(|c| c.is_ascii_digit()).take(2).collect()
 }
 
 /// A duration as the strip says it: "10 min" when whole minutes, else "7:30".
@@ -710,20 +700,20 @@ mod tests {
     }
 
     #[test]
-    fn parse_duration_accepts_minutes_and_mm_ss() {
-        assert_eq!(parse_duration("25"), Ok(Some(1500)));
-        assert_eq!(parse_duration(" 25:30 "), Ok(Some(1530)));
-        assert_eq!(parse_duration("25.30"), Ok(Some(1530)));
-        assert_eq!(parse_duration(":45"), Ok(Some(45)));
-        assert_eq!(parse_duration("0"), Ok(Some(0)));
-        assert_eq!(parse_duration(""), Ok(None));
-        assert_eq!(parse_duration("   "), Ok(None));
+    fn parse_parts_reads_the_minutes_and_seconds_boxes() {
+        assert_eq!(parse_parts("25", "30"), Ok(Some(1530)));
+        assert_eq!(parse_parts("25", ""), Ok(Some(1500)));
+        assert_eq!(parse_parts("", "45"), Ok(Some(45)));
+        assert_eq!(parse_parts("7", "5"), Ok(Some(425)));
+        assert_eq!(parse_parts("0", "00"), Ok(Some(0)));
+        assert_eq!(parse_parts("", ""), Ok(None));
+        assert_eq!(parse_parts(" ", " "), Ok(None));
     }
 
     #[test]
-    fn parse_duration_rejects_bad_text() {
-        for bad in ["25:5", "25:75", "1:2:3", "abc", ":", "2a", "1000", "25:", "-5", "+5", "1.2.3"] {
-            assert_eq!(parse_duration(bad), Err(()), "{bad}");
+    fn parse_parts_rejects_bad_boxes() {
+        for (m, sec) in [("25", "60"), ("25", "75"), ("2a", ""), ("", "-5"), ("123", ""), ("1", "123")] {
+            assert_eq!(parse_parts(m, sec), Err(()), "{m}:{sec}");
         }
     }
 
@@ -739,10 +729,11 @@ mod tests {
     }
 
     #[test]
-    fn typed_text_keeps_only_digits_and_separators() {
-        assert_eq!(filter_typed("25:30"), "25:30");
-        assert_eq!(filter_typed("2a5 m.3"), "25.3");
-        assert_eq!(filter_typed("1234567"), "123456");
-        assert_eq!(filter_typed("٣4"), "4");
+    fn a_box_keeps_two_digits() {
+        assert_eq!(filter_part("25"), "25");
+        assert_eq!(filter_part("2a5"), "25");
+        assert_eq!(filter_part("1:2"), "12");
+        assert_eq!(filter_part("123"), "12");
+        assert_eq!(filter_part("٣4"), "4");
     }
 }

@@ -113,8 +113,8 @@ export component AppWindow inherits Window {
     callback pomo-select(int);
     callback pomo-preset(int);
     callback pomo-nudge(int);
-    callback pomo-type(string) -> bool;   // digits typed in the panel; false = not a duration
-    pure callback pomo-filter(string) -> string;   // keeps digits, ':' and '.', at most 6
+    callback pomo-type(string, string) -> bool;   // minutes, seconds typed in the panel; false = invalid
+    pure callback pomo-filter(string) -> string;   // a box keeps digits, at most 2
     callback pomo-start();
     callback pomo-pause();
     callback pomo-resume();
@@ -325,7 +325,7 @@ export component AppWindow inherits Window {
             select(i) => { root.pomo-select(i); }
             preset(m) => { root.pomo-preset(m); }
             nudge(d) => { root.pomo-nudge(d); }
-            type-time(t) => { return root.pomo-type(t); }
+            type-time(m, s) => { return root.pomo-type(m, s); }
             filter(t) => { return root.pomo-filter(t); }
             start => { root.pomo-start(); }
             pause => { root.pomo-pause(); }
