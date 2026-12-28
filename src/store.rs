@@ -27,8 +27,8 @@ pub fn load_checked(p: &Path) -> (Board, bool) {
     match serde_json::from_slice::<Board>(&bytes) {
         Ok(mut b) => {
             let st = &mut b.settings;
-            st.focus_min = pomo::clamp_min(Mode::Focus, st.focus_min);
-            st.break_min = pomo::clamp_min(Mode::Break, st.break_min);
+            st.focus_secs = pomo::clamp_secs(Mode::Focus, st.focus_secs);
+            st.break_secs = pomo::clamp_secs(Mode::Break, st.break_secs);
             (b, true)
         }
         Err(_) => {
@@ -168,16 +168,25 @@ mod tests {
         std::fs::write(&p, r#"{"sections":[],"next_id":1,"settings":{"style":"Matte","accent":16766474,"font":"M","window":null,"tray_hint_seen":true}}"#).unwrap();
         let (b, writable) = load_checked(&p);
         assert!(writable);
-        assert_eq!((b.settings.focus_min, b.settings.break_min), (40, 10));
+        assert_eq!((b.settings.focus_secs, b.settings.break_secs), (2400, 600));
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "no corrupt backup made");
     }
 
     #[test]
     fn stored_durations_are_clamped() {
         let p = tmp_dir("clampdur").join("board.json");
-        std::fs::write(&p, r#"{"sections":[],"next_id":1,"settings":{"focus_min":0,"break_min":500}}"#).unwrap();
+        std::fs::write(&p, r#"{"sections":[],"next_id":1,"settings":{"focus_secs":0,"break_secs":99999}}"#).unwrap();
         let b = load(&p);
-        assert_eq!((b.settings.focus_min, b.settings.break_min), (1, 30));
+        assert_eq!((b.settings.focus_secs, b.settings.break_secs), (60, 1800));
+    }
+
+    #[test]
+    fn old_minute_fields_are_ignored() {
+        // v0.2 before release stored minutes; those boards fall back to the defaults
+        let p = tmp_dir("oldmin").join("board.json");
+        std::fs::write(&p, r#"{"sections":[],"next_id":1,"settings":{"focus_min":25}}"#).unwrap();
+        let b = load(&p);
+        assert_eq!(b.settings.focus_secs, 2400);
     }
 
     #[test]

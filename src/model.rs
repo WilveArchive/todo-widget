@@ -100,15 +100,15 @@ pub struct Settings {
     pub window: Option<WindowState>,
     /// The one-time "it goes to the hidden icons (^)" note on the first "–" has been read.
     pub tray_hint_seen: bool,
-    /// Pomodoro durations last used, in minutes (clamped on load, see `pomo::limits`).
-    pub focus_min: u32,
-    pub break_min: u32,
+    /// Pomodoro durations last used, in seconds (clamped on load, see `pomo::limits`).
+    pub focus_secs: u32,
+    pub break_secs: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings { style: Style::Frosted, accent: ACCENTS[0], font: FontSize::M, window: None, tray_hint_seen: false,
-            focus_min: 40, break_min: 10 }
+            focus_secs: 2400, break_secs: 600 }
     }
 }
 

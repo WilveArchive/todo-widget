@@ -52,12 +52,12 @@ pub fn push(app: &Shared, ui: &AppWindow) {
         ui.set_pomo_mode(mode_i(m));
         // the panel shows a finished mode as ready to go again
         let (phase, secs) = match p.phase(m) {
-            Phase::Done => (Phase::Ready, p.minutes(m) * 60),
+            Phase::Done => (Phase::Ready, p.duration(m)),
             ph => (ph, p.left_secs(m, now)),
         };
         ui.set_pomo_phase(phase_i(phase));
         ui.set_pomo_secs(secs as i32);
-        ui.set_pomo_min(p.minutes(m) as i32);
+        ui.set_pomo_dur(p.duration(m) as i32);
         ui.set_pomo_progress(p.progress(m, now));
         let b = p.badge(now);
         ui.set_pill_shown(b.is_some());
@@ -76,7 +76,7 @@ pub fn push(app: &Shared, ui: &AppWindow) {
         if let Some(d) = done {
             let n = d.other();
             let paused = (p.phase(n) == Phase::Paused).then(|| p.left_secs(n, now));
-            let (title, sub) = pomo::strip_text(d, p.minutes(n), paused);
+            let (title, sub) = pomo::strip_text(d, p.duration(n), paused);
             ui.set_strip_mode(mode_i(d));
             ui.set_strip_title(title.into());
             ui.set_strip_sub(sub.into());
@@ -102,8 +102,8 @@ pub fn push(app: &Shared, ui: &AppWindow) {
 
 /// Save the durations the clocks will use as "last used" (spec: remembered when started).
 fn remember_durations(st: &mut crate::App) {
-    st.board.settings.focus_min = st.pomo.minutes(Mode::Focus);
-    st.board.settings.break_min = st.pomo.minutes(Mode::Break);
+    st.board.settings.focus_secs = st.pomo.duration(Mode::Focus);
+    st.board.settings.break_secs = st.pomo.duration(Mode::Break);
 }
 
 /// Start something (panel Start or strip Start), remember the durations, save, refresh.
@@ -190,7 +190,7 @@ mod tests {
         let p = std::env::temp_dir().join("todo-widget-test-never-written.json");
         let mut app = crate::App::new(crate::model::Board::sample(), crate::store::Saver::new(p, false));
         let t0 = Instant::now();
-        app.pomo = Pomo::new(1, 10);
+        app.pomo = Pomo::new(60, 600);
         app.pomo.select(Mode::Break, t0);
         app.pomo.preset(15);
         app.pomo.select(Mode::Focus, t0);
@@ -198,7 +198,7 @@ mod tests {
         app.pomo.tick(t0 + Duration::from_secs(60));
         app.pomo.start_next(t0 + Duration::from_secs(61));
         remember_durations(&mut app);
-        assert_eq!((app.board.settings.focus_min, app.board.settings.break_min), (1, 15));
+        assert_eq!((app.board.settings.focus_secs, app.board.settings.break_secs), (60, 900));
     }
 
     #[test]

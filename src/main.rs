@@ -96,7 +96,7 @@ type Shared = Rc<RefCell<App>>;
 
 impl App {
     fn new(board: Board, saver: Saver) -> App {
-        let pomo = pomo::Pomo::new(board.settings.focus_min, board.settings.break_min);
+        let pomo = pomo::Pomo::new(board.settings.focus_secs, board.settings.break_secs);
         App {
             board,
             slots: SlotMap::default(),

@@ -99,7 +99,7 @@ export component PomoPanel inherits Rectangle {
     in property <int> mode;
     in property <int> phase;
     in property <int> secs;
-    in property <int> minutes;
+    in property <int> duration;   // seconds
     in property <float> progress;
     callback select(int);
     callback preset(int);
@@ -129,7 +129,7 @@ export component PomoPanel inherits Rectangle {
     if root.phase == 0: Segmented {
         x: 14px; y: 98px; width: parent.width - 28px; height: 24px;
         items: root.mode == 1 ? ["5 min", "10 min", "15 min"] : ["20 min", "40 min", "60 min"];
-        selected: root.minutes == root.presets[0] ? 0 : root.minutes == root.presets[1] ? 1 : root.minutes == root.presets[2] ? 2 : -1;
+        selected: root.duration == root.presets[0] * 60 ? 0 : root.duration == root.presets[1] * 60 ? 1 : root.duration == root.presets[2] * 60 ? 2 : -1;
         picked(i) => { root.preset(root.presets[i]); }
     }
     if root.phase != 0: Rectangle {

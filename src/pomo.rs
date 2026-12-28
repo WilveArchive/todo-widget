@@ -17,14 +17,14 @@ impl Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase { Ready, Running, Paused, Done }
 
-/// Shortest and longest duration a mode may be set to, in minutes.
+/// Shortest and longest duration a mode may be set to, in seconds.
 pub fn limits(m: Mode) -> (u32, u32) {
-    match m { Mode::Focus => (1, 90), Mode::Break => (1, 30) }
+    match m { Mode::Focus => (60, 5400), Mode::Break => (60, 1800) }
 }
 
-pub fn clamp_min(m: Mode, min: u32) -> u32 {
+pub fn clamp_secs(m: Mode, s: u32) -> u32 {
     let (lo, hi) = limits(m);
-    min.clamp(lo, hi)
+    s.clamp(lo, hi)
 }
 
 /// Seconds until `ends`, rounded up: 24:59.4 shows as 25:00, and 0 only once time is really up.
@@ -39,8 +39,8 @@ fn secs_until(ends: Instant, now: Instant) -> u32 {
 struct Clock { phase: Phase, total_s: u32, left_s: u32, ends: Option<Instant>, done_at: Option<Instant> }
 
 impl Clock {
-    fn ready(min: u32) -> Clock {
-        Clock { phase: Phase::Ready, total_s: min * 60, left_s: min * 60, ends: None, done_at: None }
+    fn ready(s: u32) -> Clock {
+        Clock { phase: Phase::Ready, total_s: s, left_s: s, ends: None, done_at: None }
     }
     fn left(&self, now: Instant) -> u32 {
         match (self.phase, self.ends) {
@@ -65,23 +65,25 @@ pub struct Pomo {
     pub active: Mode,
     focus: Clock,
     brk: Clock,
-    focus_min: u32,
-    break_min: u32,
+    focus_s: u32,
+    break_s: u32,
 }
 
 impl Pomo {
-    pub fn new(focus_min: u32, break_min: u32) -> Pomo {
-        let (focus_min, break_min) = (clamp_min(Mode::Focus, focus_min), clamp_min(Mode::Break, break_min));
-        Pomo { active: Mode::Focus, focus: Clock::ready(focus_min), brk: Clock::ready(break_min), focus_min, break_min }
+    pub fn new(focus_s: u32, break_s: u32) -> Pomo {
+        let (focus_s, break_s) = (clamp_secs(Mode::Focus, focus_s), clamp_secs(Mode::Break, break_s));
+        Pomo { active: Mode::Focus, focus: Clock::ready(focus_s), brk: Clock::ready(break_s), focus_s, break_s }
     }
 
-    /// Saved duration of `m`, in minutes.
-    pub fn minutes(&self, m: Mode) -> u32 {
-        match m { Mode::Focus => self.focus_min, Mode::Break => self.break_min }
+    /// Saved duration of `m`, in seconds.
+    pub fn duration(&self, m: Mode) -> u32 {
+        match m { Mode::Focus => self.focus_s, Mode::Break => self.break_s }
     }
-    fn set_minutes(&mut self, m: Mode, min: u32) {
-        let min = clamp_min(m, min);
-        match m { Mode::Focus => self.focus_min = min, Mode::Break => self.break_min = min }
+    /// Set the duration of `m` (clamped) and put its clock back to Ready.
+    fn set_ready(&mut self, m: Mode, s: u32) {
+        let s = clamp_secs(m, s);
+        match m { Mode::Focus => self.focus_s = s, Mode::Break => self.break_s = s }
+        *self.clock_mut(m) = Clock::ready(s);
     }
     fn clock(&self, m: Mode) -> &Clock {
         match m { Mode::Focus => &self.focus, Mode::Break => &self.brk }
@@ -110,22 +112,21 @@ impl Pomo {
     pub fn preset(&mut self, min: u32) {
         let m = self.active;
         if !self.idle(m) { return; }
-        self.set_minutes(m, min);
-        *self.clock_mut(m) = Clock::ready(self.minutes(m));
+        self.set_ready(m, min * 60);
     }
 
-    /// − / + by `delta_min` minutes. Ready: the duration. Running/Paused: only what is left,
+    /// − / + by `delta_min` minutes. Ready: the duration, its seconds kept. Running/Paused: only
+    /// what is left,
     /// never under 1:00 and never over the mode's limit.
     pub fn nudge(&mut self, delta_min: i32, now: Instant) {
         let m = self.active;
         match self.phase(m) {
             Phase::Ready | Phase::Done => {
-                let min = (self.minutes(m) as i32 + delta_min).max(0) as u32;
-                self.set_minutes(m, min);
-                *self.clock_mut(m) = Clock::ready(self.minutes(m));
+                let s = (self.duration(m) as i64 + i64::from(delta_min) * 60).max(0) as u32;
+                self.set_ready(m, s);
             }
             Phase::Running | Phase::Paused => {
-                let cap = limits(m).1 * 60;
+                let cap = limits(m).1;
                 let c = self.clock_mut(m);
                 let left = c.left(now) as i64;
                 let want = left + i64::from(delta_min) * 60;
@@ -149,7 +150,7 @@ impl Pomo {
         let m = self.active;
         if !self.idle(m) { return; }
         self.settle_other(m, now);
-        *self.clock_mut(m) = Clock::ready(self.minutes(m));
+        *self.clock_mut(m) = Clock::ready(self.duration(m));
         self.clock_mut(m).run(now);
     }
 
@@ -169,7 +170,7 @@ impl Pomo {
     /// user chose what comes next, so its strip must not offer it again).
     fn settle_other(&mut self, m: Mode, now: Instant) {
         let o = m.other();
-        if self.phase(o) == Phase::Done { *self.clock_mut(o) = Clock::ready(self.minutes(o)); }
+        if self.phase(o) == Phase::Done { *self.clock_mut(o) = Clock::ready(self.duration(o)); }
         self.clock_mut(o).pause(now);
     }
 
@@ -178,11 +179,11 @@ impl Pomo {
     pub fn tick(&mut self, now: Instant) -> Option<Mode> {
         let mut finished = None;
         for m in [Mode::Focus, Mode::Break] {
-            let min = self.minutes(m);
+            let dur = self.duration(m);
             let c = self.clock_mut(m);
             match c.phase {
                 Phase::Done if c.done_at.is_some_and(|d| now.saturating_duration_since(d) >= DONE_FOR) => {
-                    *c = Clock::ready(min);
+                    *c = Clock::ready(dur);
                 }
                 Phase::Running if c.left(now) == 0 => {
                     c.phase = Phase::Done;
@@ -205,16 +206,16 @@ impl Pomo {
     /// what was left if it was paused, else from its saved duration.
     pub fn start_next(&mut self, now: Instant) {
         let Some(d) = self.done_mode() else { return };
-        *self.clock_mut(d) = Clock::ready(self.minutes(d));
+        *self.clock_mut(d) = Clock::ready(self.duration(d));
         let n = d.other();
-        if self.phase(n) != Phase::Paused { *self.clock_mut(n) = Clock::ready(self.minutes(n)); }
+        if self.phase(n) != Phase::Paused { *self.clock_mut(n) = Clock::ready(self.duration(n)); }
         self.clock_mut(n).run(now);
         self.active = n;
     }
 
     /// Strip "✕": time-up ends, nothing starts.
     pub fn dismiss(&mut self) {
-        if let Some(d) = self.done_mode() { *self.clock_mut(d) = Clock::ready(self.minutes(d)); }
+        if let Some(d) = self.done_mode() { *self.clock_mut(d) = Clock::ready(self.duration(d)); }
     }
 
     /// Opening the panel while time is up ends it; the panel shows the next mode.
@@ -260,7 +261,7 @@ impl Pomo {
     pub fn reset(&mut self) {
         let m = self.active;
         if matches!(self.phase(m), Phase::Running | Phase::Paused) {
-            *self.clock_mut(m) = Clock::ready(self.minutes(m));
+            *self.clock_mut(m) = Clock::ready(self.duration(m));
         }
     }
 }
@@ -289,14 +290,24 @@ pub fn tooltip(b: Option<Badge>) -> String {
     format!("To-do List · {what}")
 }
 
+/// "M:SS" with no leading zero on the minutes, as typed: "7:30", "25:30".
+pub fn short_clock(s: u32) -> String {
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// A duration as the strip says it: "10 min" when whole minutes, else "7:30".
+fn spoken(s: u32) -> String {
+    if s % 60 == 0 { format!("{} min", s / 60) } else { short_clock(s) }
+}
+
 /// Title and line of the time-up strip after `done` ran out. The next mode resumes from
-/// `next_paused_left` if it is paused, else starts its `next_min` minutes.
-pub fn strip_text(done: Mode, next_min: u32, next_paused_left: Option<u32>) -> (String, String) {
+/// `next_paused_left` if it is paused, else starts its `next_s` seconds.
+pub fn strip_text(done: Mode, next_s: u32, next_paused_left: Option<u32>) -> (String, String) {
     let sub = match (done, next_paused_left) {
         (Mode::Focus, Some(l)) => format!("Take a break? {} left", clock_text(l)),
-        (Mode::Focus, None) => format!("Take a {next_min} min break?"),
+        (Mode::Focus, None) => format!("Take a {} break?", spoken(next_s)),
         (Mode::Break, Some(l)) => format!("Back to focus? {} left", clock_text(l)),
-        (Mode::Break, None) => format!("Back to focus for {next_min} min?"),
+        (Mode::Break, None) => format!("Back to focus for {}?", spoken(next_s)),
     };
     let title = match done { Mode::Focus => "Focus complete", Mode::Break => "Break over" };
     (title.into(), sub)
@@ -312,7 +323,7 @@ mod tests {
     #[test]
     fn start_counts_down_from_the_duration() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         p.start(t0);
         assert_eq!(p.phase(Mode::Focus), Phase::Running);
         assert_eq!(p.left_secs(Mode::Focus, t0 + s(61)), 40 * 60 - 61);
@@ -321,18 +332,18 @@ mod tests {
     #[test]
     fn start_remembers_the_duration() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         p.preset(20);
         p.nudge(1, t0);
         p.start(t0);
-        assert_eq!(p.minutes(Mode::Focus), 21);
+        assert_eq!(p.duration(Mode::Focus), 1260);
         assert_eq!(p.left_secs(Mode::Focus, t0), 21 * 60);
     }
 
     #[test]
     fn pause_freezes_and_resume_continues() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         p.start(t0);
         p.pause(t0 + s(10));
         assert_eq!(p.phase(Mode::Focus), Phase::Paused);
@@ -344,7 +355,7 @@ mod tests {
     #[test]
     fn reset_returns_to_saved_duration() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         p.start(t0);
         p.reset();
         assert_eq!(p.phase(Mode::Focus), Phase::Ready);
@@ -354,30 +365,30 @@ mod tests {
     #[test]
     fn nudge_ready_changes_duration_within_limits() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(1, 30);
+        let mut p = Pomo::new(60, 1800);
         p.nudge(-1, t0);
-        assert_eq!(p.minutes(Mode::Focus), 1);
+        assert_eq!(p.duration(Mode::Focus), 60);
         p.nudge(1, t0);
-        assert_eq!(p.minutes(Mode::Focus), 2);
+        assert_eq!(p.duration(Mode::Focus), 120);
         p.select(Mode::Break, t0);
         p.nudge(1, t0);
-        assert_eq!(p.minutes(Mode::Break), 30);
+        assert_eq!(p.duration(Mode::Break), 1800);
     }
 
     #[test]
     fn nudge_running_changes_only_what_is_left() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         p.start(t0);
         p.nudge(1, t0 + s(5));
         assert_eq!(p.left_secs(Mode::Focus, t0 + s(5)), 2395 + 60);
-        assert_eq!(p.minutes(Mode::Focus), 40);
+        assert_eq!(p.duration(Mode::Focus), 2400);
     }
 
     #[test]
     fn nudge_never_goes_under_a_minute() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(2, 10);
+        let mut p = Pomo::new(120, 600);
         p.start(t0);
         p.nudge(-1, t0 + s(30)); // 1:30 left -> 1:00
         assert_eq!(p.left_secs(Mode::Focus, t0 + s(30)), 60);
@@ -388,7 +399,7 @@ mod tests {
     #[test]
     fn nudge_running_caps_at_limit() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 30);
+        let mut p = Pomo::new(2400, 1800);
         p.select(Mode::Break, t0);
         p.start(t0);
         p.nudge(1, t0);
@@ -398,7 +409,7 @@ mod tests {
     #[test]
     fn switching_mode_pauses_the_running_one() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         p.start(t0);
         p.select(Mode::Break, t0 + s(5));
         assert_eq!(p.active, Mode::Break);
@@ -412,7 +423,7 @@ mod tests {
 
     /// Focus 1 min, started at t0 and run out (Done) at t0+60s.
     fn focus_done(t0: Instant) -> Pomo {
-        let mut p = Pomo::new(1, 10);
+        let mut p = Pomo::new(60, 600);
         p.start(t0);
         assert_eq!(p.tick(t0 + s(60)), Some(Mode::Focus));
         p
@@ -420,7 +431,7 @@ mod tests {
 
     /// Focus paused at 18:42, then Break (10 min) run out.
     fn break_done_with_focus_paused(t0: Instant) -> (Pomo, Instant) {
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         p.start(t0);
         p.select(Mode::Break, t0 + s(1278));
         p.start(t0 + s(1278));
@@ -432,7 +443,7 @@ mod tests {
     #[test]
     fn tick_reports_done_once() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(1, 10);
+        let mut p = Pomo::new(60, 600);
         p.start(t0);
         assert_eq!(p.tick(t0 + s(59)), None);
         assert_eq!(p.tick(t0 + s(60)), Some(Mode::Focus));
@@ -443,7 +454,7 @@ mod tests {
     #[test]
     fn late_tick_finishes_once() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         p.start(t0);
         let late = t0 + s(10 * 3600);
         assert_eq!(p.tick(late), Some(Mode::Focus));
@@ -517,7 +528,7 @@ mod tests {
     #[test]
     fn badge_prefers_running_then_done_then_paused() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 1);
+        let mut p = Pomo::new(2400, 60);
         p.start(t0);
         p.select(Mode::Break, t0 + s(100)); // Focus paused at 2300
         assert_eq!(p.badge(t0 + s(100)).map(|b| b.phase), Some(Phase::Paused));
@@ -529,14 +540,14 @@ mod tests {
 
     #[test]
     fn no_badge_when_all_ready() {
-        let p = Pomo::new(40, 10);
+        let p = Pomo::new(2400, 600);
         assert_eq!(p.badge(Instant::now()), None);
     }
 
     #[test]
     fn needs_tick_only_while_running_or_done() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(1, 10);
+        let mut p = Pomo::new(60, 600);
         assert!(!p.needs_tick());
         p.start(t0);
         assert!(p.needs_tick());
@@ -569,16 +580,16 @@ mod tests {
     #[test]
     fn strip_texts() {
         let t = |a: &str, b: &str| (a.to_string(), b.to_string());
-        assert_eq!(strip_text(Mode::Focus, 10, None), t("Focus complete", "Take a 10 min break?"));
-        assert_eq!(strip_text(Mode::Break, 40, None), t("Break over", "Back to focus for 40 min?"));
-        assert_eq!(strip_text(Mode::Break, 40, Some(1122)), t("Break over", "Back to focus? 18:42 left"));
-        assert_eq!(strip_text(Mode::Focus, 10, Some(501)), t("Focus complete", "Take a break? 08:21 left"));
+        assert_eq!(strip_text(Mode::Focus, 600, None), t("Focus complete", "Take a 10 min break?"));
+        assert_eq!(strip_text(Mode::Break, 2400, None), t("Break over", "Back to focus for 40 min?"));
+        assert_eq!(strip_text(Mode::Break, 2400, Some(1122)), t("Break over", "Back to focus? 18:42 left"));
+        assert_eq!(strip_text(Mode::Focus, 600, Some(501)), t("Focus complete", "Take a break? 08:21 left"));
     }
 
     #[test]
     fn progress_runs_zero_to_one() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         assert_eq!(p.progress(Mode::Focus, t0), 0.0);
         p.start(t0);
         assert!((p.progress(Mode::Focus, t0 + s(1200)) - 0.5).abs() < 1e-6);
@@ -591,7 +602,7 @@ mod tests {
         let t0 = Instant::now();
         let p = focus_done(t0);
         assert_eq!(p.done_for(t0 + s(70)), Some(s(10)));
-        assert_eq!(Pomo::new(40, 10).done_for(t0), None);
+        assert_eq!(Pomo::new(2400, 600).done_for(t0), None);
     }
 
     #[test]
@@ -631,12 +642,31 @@ mod tests {
     #[test]
     fn starting_one_pauses_the_other() {
         let t0 = Instant::now();
-        let mut p = Pomo::new(40, 10);
+        let mut p = Pomo::new(2400, 600);
         p.start(t0);
         p.select(Mode::Break, t0 + s(5));
         p.start(t0 + s(6));
         assert_eq!(p.phase(Mode::Focus), Phase::Paused);
         assert_eq!(p.phase(Mode::Break), Phase::Running);
         assert_eq!(p.left_secs(Mode::Focus, t0 + s(60)), 2395);
+    }
+
+    #[test]
+    fn nudge_keeps_seconds_and_clamps() {
+        let t0 = Instant::now();
+        let mut p = Pomo::new(1530, 600);
+        p.nudge(1, t0);  assert_eq!(p.duration(Mode::Focus), 1590);
+        let mut p = Pomo::new(5370, 600);
+        p.nudge(1, t0);  assert_eq!(p.duration(Mode::Focus), 5400);
+        let mut p = Pomo::new(90, 600);
+        p.nudge(-1, t0); assert_eq!(p.duration(Mode::Focus), 60);
+    }
+
+    #[test]
+    fn strip_text_shows_seconds_only_when_there_are_some() {
+        let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(strip_text(Mode::Focus, 600, None), t("Focus complete", "Take a 10 min break?"));
+        assert_eq!(strip_text(Mode::Focus, 450, None), t("Focus complete", "Take a 7:30 break?"));
+        assert_eq!(strip_text(Mode::Break, 1530, None), t("Break over", "Back to focus for 25:30?"));
     }
 }

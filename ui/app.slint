@@ -91,7 +91,7 @@ export component AppWindow inherits Window {
     in property <int> pomo-mode;
     in property <int> pomo-phase;
     in property <int> pomo-secs;
-    in property <int> pomo-min;
+    in property <int> pomo-dur;    // seconds
     in property <float> pomo-progress;
     in property <bool> pill-shown;
     in property <int> pill-mode;
@@ -316,7 +316,7 @@ export component AppWindow inherits Window {
             height: root.pomo-open ? self.full-height : 0px;
             animate height { duration: root.pomo-open ? 340ms : 220ms; easing: Ease.out; }
             mode: root.pomo-mode; phase: root.pomo-phase; secs: root.pomo-secs;
-            minutes: root.pomo-min; progress: root.pomo-progress;
+            duration: root.pomo-dur; progress: root.pomo-progress;
             select(i) => { root.pomo-select(i); }
             preset(m) => { root.pomo-preset(m); }
             nudge(d) => { root.pomo-nudge(d); }
